@@ -32,6 +32,7 @@ pub struct Cell {
     pub width: u8,
     pub continuation: bool,
     pub attrs: CellAttributes,
+    pub hyperlink: Option<String>,
 }
 
 impl Cell {
@@ -41,15 +42,17 @@ impl Cell {
             width: 1,
             continuation: false,
             attrs,
+            hyperlink: None,
         }
     }
 
-    fn continuation(attrs: CellAttributes) -> Self {
+    fn continuation(attrs: CellAttributes, hyperlink: Option<String>) -> Self {
         Self {
             symbol: String::new(),
             width: 0,
             continuation: true,
             attrs,
+            hyperlink,
         }
     }
 }
@@ -61,14 +64,49 @@ pub struct Cursor {
     pub visible: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct TerminalModes {
+    pub application_cursor_keys: bool,
+    pub application_keypad: bool,
+    pub origin_mode: bool,
+    pub insert_mode: bool,
+    pub reverse_video: bool,
+    pub cursor_blink: bool,
+    pub mouse_button_reporting: bool,
+    pub mouse_drag_reporting: bool,
+    pub mouse_motion_reporting: bool,
+    pub focus_reporting: bool,
+    pub synchronized_output: bool,
+}
+
+impl Default for TerminalModes {
+    fn default() -> Self {
+        Self {
+            application_cursor_keys: false,
+            application_keypad: false,
+            origin_mode: false,
+            insert_mode: false,
+            reverse_video: false,
+            cursor_blink: true,
+            mouse_button_reporting: false,
+            mouse_drag_reporting: false,
+            mouse_motion_reporting: false,
+            focus_reporting: false,
+            synchronized_output: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TerminalSnapshot {
     pub rows: usize,
     pub cols: usize,
     pub cursor: Cursor,
+    pub modes: TerminalModes,
     pub alternate_screen: bool,
     pub bracketed_paste: bool,
     pub title: Option<String>,
+    pub working_directory: Option<String>,
     pub lines: Vec<String>,
 }
 
@@ -78,6 +116,7 @@ struct SavedCursor {
     col: usize,
     attrs: CellAttributes,
     pending_wrap: bool,
+    origin_mode: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -93,6 +132,10 @@ struct ScreenBuffer {
     scroll_bottom: usize,
     pending_wrap: bool,
     auto_wrap: bool,
+    insert_mode: bool,
+    origin_mode: bool,
+    tab_stops: Vec<bool>,
+    current_hyperlink: Option<String>,
 }
 
 impl ScreenBuffer {
@@ -100,6 +143,10 @@ impl ScreenBuffer {
         let rows = rows.clamp(1, MAX_ROWS);
         let cols = cols.clamp(1, MAX_COLS);
         let attrs = CellAttributes::default();
+        let mut tab_stops = vec![false; cols];
+        for col in (8..cols).step_by(8) {
+            tab_stops[col] = true;
+        }
         Self {
             rows,
             cols,
@@ -111,12 +158,17 @@ impl ScreenBuffer {
                 col: 0,
                 attrs,
                 pending_wrap: false,
+                origin_mode: false,
             },
             current_attrs: attrs,
             scroll_top: 0,
             scroll_bottom: rows - 1,
             pending_wrap: false,
             auto_wrap: true,
+            insert_mode: false,
+            origin_mode: false,
+            tab_stops,
+            current_hyperlink: None,
         }
     }
 
@@ -154,6 +206,7 @@ impl ScreenBuffer {
             col: self.cursor_col,
             attrs: self.current_attrs,
             pending_wrap: self.pending_wrap,
+            origin_mode: self.origin_mode,
         };
     }
 
@@ -162,6 +215,7 @@ impl ScreenBuffer {
         self.cursor_col = self.saved.col.min(self.cols - 1);
         self.current_attrs = self.saved.attrs;
         self.pending_wrap = self.saved.pending_wrap;
+        self.origin_mode = self.saved.origin_mode;
     }
 
     fn reset(&mut self) {
@@ -174,12 +228,20 @@ impl ScreenBuffer {
             col: 0,
             attrs,
             pending_wrap: false,
+            origin_mode: false,
         };
         self.current_attrs = attrs;
         self.scroll_top = 0;
         self.scroll_bottom = self.rows - 1;
         self.pending_wrap = false;
         self.auto_wrap = true;
+        self.insert_mode = false;
+        self.origin_mode = false;
+        self.tab_stops.fill(false);
+        for col in (8..self.cols).step_by(8) {
+            self.tab_stops[col] = true;
+        }
+        self.current_hyperlink = None;
     }
 
     fn line_feed(&mut self, scrollback: Option<&mut VecDeque<Vec<Cell>>>) {
@@ -201,7 +263,11 @@ impl ScreenBuffer {
     }
 
     fn scroll_up(&mut self, count: usize, mut scrollback: Option<&mut VecDeque<Vec<Cell>>>) {
-        for _ in 0..count.min(self.scroll_bottom - self.scroll_top + 1) {
+        let region_height = self
+            .scroll_bottom
+            .saturating_sub(self.scroll_top)
+            .saturating_add(1);
+        for _ in 0..count.min(region_height) {
             if self.scroll_top == 0 {
                 if let Some(ref mut buffer) = scrollback {
                     buffer.push_back(self.cells[0..self.cols].to_vec());
@@ -216,7 +282,11 @@ impl ScreenBuffer {
     }
 
     fn scroll_down(&mut self, count: usize) {
-        for _ in 0..count.min(self.scroll_bottom - self.scroll_top + 1) {
+        let region_height = self
+            .scroll_bottom
+            .saturating_sub(self.scroll_top)
+            .saturating_add(1);
+        for _ in 0..count.min(region_height) {
             let start = self.scroll_top * self.cols;
             let end = (self.scroll_bottom + 1) * self.cols;
             shift_right(&mut self.cells, start, end, self.cols);
@@ -259,16 +329,24 @@ impl ScreenBuffer {
             self.clear_wide_overlap(self.cursor_row, self.cursor_col);
         }
 
+        if self.insert_mode {
+            let row_start = self.cursor_row * self.cols;
+            let row_end = row_start + self.cols;
+            shift_right(&mut self.cells, row_start + self.cursor_col, row_end, width);
+        }
+
         let index = self.index(self.cursor_row, self.cursor_col);
         self.cells[index] = Cell {
             symbol: c.to_string(),
             width: width as u8,
             continuation: false,
             attrs: self.current_attrs,
+            hyperlink: self.current_hyperlink.clone(),
         };
         if width == 2 && self.cursor_col + 1 < self.cols {
             let next = self.index(self.cursor_row, self.cursor_col + 1);
-            self.cells[next] = Cell::continuation(self.current_attrs);
+            self.cells[next] =
+                Cell::continuation(self.current_attrs, self.current_hyperlink.clone());
         }
 
         self.cursor_col += width;
@@ -329,8 +407,56 @@ impl ScreenBuffer {
         self.cursor_col = self.cursor_col.min(cols - 1);
         self.saved.row = self.saved.row.min(rows - 1);
         self.saved.col = self.saved.col.min(cols - 1);
+        let old_tab_stops = self.tab_stops.clone();
+        self.tab_stops = vec![false; cols];
+        for col in 0..cols {
+            self.tab_stops[col] = if col < old_tab_stops.len() {
+                old_tab_stops[col]
+            } else {
+                col > 0 && col % 8 == 0
+            };
+        }
         self.scroll_top = 0;
         self.scroll_bottom = rows - 1;
+        self.pending_wrap = false;
+    }
+
+    fn tab_forward(&mut self) {
+        let next = (self.cursor_col + 1..self.cols)
+            .find(|&col| self.tab_stops.get(col).copied().unwrap_or(false))
+            .unwrap_or(self.cols - 1);
+        self.cursor_col = next;
+        self.pending_wrap = false;
+    }
+
+    fn tab_backward(&mut self) {
+        let previous = (0..self.cursor_col)
+            .rev()
+            .find(|&col| self.tab_stops.get(col).copied().unwrap_or(false))
+            .unwrap_or(0);
+        self.cursor_col = previous;
+        self.pending_wrap = false;
+    }
+
+    fn set_tab_stop(&mut self) {
+        if let Some(stop) = self.tab_stops.get_mut(self.cursor_col) {
+            *stop = true;
+        }
+    }
+
+    fn clear_tab_stop(&mut self) {
+        if let Some(stop) = self.tab_stops.get_mut(self.cursor_col) {
+            *stop = false;
+        }
+    }
+
+    fn clear_all_tab_stops(&mut self) {
+        self.tab_stops.fill(false);
+    }
+
+    fn home_cursor(&mut self) {
+        self.cursor_row = if self.origin_mode { self.scroll_top } else { 0 };
+        self.cursor_col = 0;
         self.pending_wrap = false;
     }
 
@@ -353,6 +479,62 @@ impl ScreenBuffer {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Charset {
+    #[default]
+    Ascii,
+    DecSpecialGraphics,
+}
+
+impl Charset {
+    fn map(self, character: char) -> char {
+        if self == Self::Ascii {
+            return character;
+        }
+        match character {
+            '`' => '◆',
+            'a' => '▒',
+            'b' => '␉',
+            'c' => '␌',
+            'd' => '␍',
+            'e' => '␊',
+            'f' => '°',
+            'g' => '±',
+            'h' => '␤',
+            'i' => '␋',
+            'j' => '┘',
+            'k' => '┐',
+            'l' => '┌',
+            'm' => '└',
+            'n' => '┼',
+            'o' => '⎺',
+            'p' => '⎻',
+            'q' => '─',
+            'r' => '⎼',
+            's' => '⎽',
+            't' => '├',
+            'u' => '┤',
+            'v' => '┴',
+            'w' => '┬',
+            'x' => '│',
+            'y' => '≤',
+            'z' => '≥',
+            '{' => 'π',
+            '|' => '≠',
+            '}' => '£',
+            '~' => '·',
+            _ => character,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ActiveCharset {
+    #[default]
+    G0,
+    G1,
+}
+
 #[derive(Debug)]
 struct TerminalState {
     primary: ScreenBuffer,
@@ -361,8 +543,21 @@ struct TerminalState {
     scrollback: VecDeque<Vec<Cell>>,
     scrollback_limit: usize,
     title: Option<String>,
+    working_directory: Option<String>,
     cursor_visible: bool,
     bracketed_paste: bool,
+    application_cursor_keys: bool,
+    application_keypad: bool,
+    reverse_video: bool,
+    cursor_blink: bool,
+    mouse_button_reporting: bool,
+    mouse_drag_reporting: bool,
+    mouse_motion_reporting: bool,
+    focus_reporting: bool,
+    synchronized_output: bool,
+    g0_charset: Charset,
+    g1_charset: Charset,
+    active_charset: ActiveCharset,
     bell_count: u64,
 }
 
@@ -375,8 +570,21 @@ impl TerminalState {
             scrollback: VecDeque::with_capacity(scrollback_limit.min(1024)),
             scrollback_limit,
             title: None,
+            working_directory: None,
             cursor_visible: true,
             bracketed_paste: false,
+            application_cursor_keys: false,
+            application_keypad: false,
+            reverse_video: false,
+            cursor_blink: true,
+            mouse_button_reporting: false,
+            mouse_drag_reporting: false,
+            mouse_motion_reporting: false,
+            focus_reporting: false,
+            synchronized_output: false,
+            g0_charset: Charset::Ascii,
+            g1_charset: Charset::Ascii,
+            active_charset: ActiveCharset::G0,
             bell_count: 0,
         }
     }
@@ -418,6 +626,7 @@ impl TerminalState {
             col: self.primary.cursor_col,
             attrs: self.primary.current_attrs,
             pending_wrap: self.primary.pending_wrap,
+            origin_mode: self.primary.origin_mode,
         };
         self.alternate = Some(alternate);
         self.use_alternate = true;
@@ -432,8 +641,55 @@ impl TerminalState {
             self.primary.cursor_col = alternate.saved.col.min(self.primary.cols - 1);
             self.primary.current_attrs = alternate.saved.attrs;
             self.primary.pending_wrap = alternate.saved.pending_wrap;
+            self.primary.origin_mode = alternate.saved.origin_mode;
         }
         self.use_alternate = false;
+    }
+
+    fn reset(&mut self) {
+        self.primary.reset();
+        self.alternate = None;
+        self.use_alternate = false;
+        self.scrollback.clear();
+        self.title = None;
+        self.working_directory = None;
+        self.cursor_visible = true;
+        self.bracketed_paste = false;
+        self.application_cursor_keys = false;
+        self.application_keypad = false;
+        self.reverse_video = false;
+        self.cursor_blink = true;
+        self.mouse_button_reporting = false;
+        self.mouse_drag_reporting = false;
+        self.mouse_motion_reporting = false;
+        self.focus_reporting = false;
+        self.synchronized_output = false;
+        self.g0_charset = Charset::Ascii;
+        self.g1_charset = Charset::Ascii;
+        self.active_charset = ActiveCharset::G0;
+    }
+
+    fn modes(&self) -> TerminalModes {
+        let active = self.active();
+        TerminalModes {
+            application_cursor_keys: self.application_cursor_keys,
+            application_keypad: self.application_keypad,
+            origin_mode: active.origin_mode,
+            insert_mode: active.insert_mode,
+            reverse_video: self.reverse_video,
+            cursor_blink: self.cursor_blink,
+            mouse_button_reporting: self.mouse_button_reporting,
+            mouse_drag_reporting: self.mouse_drag_reporting,
+            mouse_motion_reporting: self.mouse_motion_reporting,
+            focus_reporting: self.focus_reporting,
+            synchronized_output: self.synchronized_output,
+        }
+    }
+
+    fn set_mode(&mut self, mode: usize, enabled: bool) {
+        if mode == 4 {
+            self.active_mut().insert_mode = enabled;
+        }
     }
 
     fn resize(&mut self, rows: usize, cols: usize) {
@@ -487,7 +743,15 @@ impl TerminalState {
 
     fn set_private_mode(&mut self, mode: usize, enabled: bool) {
         match mode {
-            1 => self.active_mut().auto_wrap = enabled,
+            1 => self.application_cursor_keys = enabled,
+            5 => self.reverse_video = enabled,
+            6 => {
+                let screen = self.active_mut();
+                screen.origin_mode = enabled;
+                screen.home_cursor();
+            }
+            7 => self.active_mut().auto_wrap = enabled,
+            12 => self.cursor_blink = enabled,
             25 => self.cursor_visible = enabled,
             47 | 1047 => {
                 if enabled {
@@ -512,9 +776,58 @@ impl TerminalState {
                     self.primary.restore_cursor();
                 }
             }
+            1000 => {
+                if enabled {
+                    self.mouse_button_reporting = true;
+                    self.mouse_drag_reporting = false;
+                    self.mouse_motion_reporting = false;
+                } else if !self.mouse_drag_reporting && !self.mouse_motion_reporting {
+                    self.mouse_button_reporting = false;
+                }
+            }
+            1002 => {
+                if enabled {
+                    self.mouse_button_reporting = true;
+                    self.mouse_drag_reporting = true;
+                    self.mouse_motion_reporting = false;
+                } else {
+                    self.mouse_drag_reporting = false;
+                    if !self.mouse_motion_reporting {
+                        self.mouse_button_reporting = false;
+                    }
+                }
+            }
+            1003 => {
+                if enabled {
+                    self.mouse_button_reporting = true;
+                    self.mouse_drag_reporting = true;
+                    self.mouse_motion_reporting = true;
+                } else {
+                    self.mouse_motion_reporting = false;
+                    self.mouse_drag_reporting = false;
+                    self.mouse_button_reporting = false;
+                }
+            }
+            1004 => self.focus_reporting = enabled,
             2004 => self.bracketed_paste = enabled,
+            2026 => self.synchronized_output = enabled,
             _ => {}
         }
+    }
+
+    fn set_charset(&mut self, slot: Option<u8>, charset: Charset) {
+        match slot {
+            Some(b')') => self.g1_charset = charset,
+            _ => self.g0_charset = charset,
+        }
+    }
+
+    fn active_character(&self, character: char) -> char {
+        let charset = match self.active_charset {
+            ActiveCharset::G0 => self.g0_charset,
+            ActiveCharset::G1 => self.g1_charset,
+        };
+        charset.map(character)
     }
 
     fn apply_sgr(&mut self, params: &Params) {
@@ -582,6 +895,7 @@ impl TerminalState {
 
 impl Perform for TerminalState {
     fn print(&mut self, c: char) {
+        let c = self.active_character(c);
         if self.use_alternate {
             let mut discard = VecDeque::new();
             self.active_mut().print(c, &mut discard);
@@ -600,10 +914,7 @@ impl Perform for TerminalState {
                 screen.pending_wrap = false;
             }
             0x09 => {
-                let screen = self.active_mut();
-                let next = ((screen.cursor_col / 8) + 1) * 8;
-                screen.cursor_col = next.min(screen.cols - 1);
-                screen.pending_wrap = false;
+                self.active_mut().tab_forward();
             }
             0x0A..=0x0C => self.line_feed(),
             0x0D => {
@@ -611,6 +922,8 @@ impl Perform for TerminalState {
                 screen.cursor_col = 0;
                 screen.pending_wrap = false;
             }
+            0x0E => self.active_charset = ActiveCharset::G1,
+            0x0F => self.active_charset = ActiveCharset::G0,
             _ => {}
         }
     }
@@ -620,17 +933,31 @@ impl Perform for TerminalState {
             return;
         }
         let private = intermediates.contains(&b'?');
-        let count = param(params, 0, 1);
-        let second = param(params, 1, 1);
+        let max_dimension = MAX_ROWS.max(MAX_COLS);
+        let count = param(params, 0, 1).min(max_dimension);
+        let second = param(params, 1, 1).min(max_dimension);
         match action {
             'A' => {
                 let screen = self.active_mut();
-                screen.cursor_row = screen.cursor_row.saturating_sub(count);
+                screen.cursor_row =
+                    if (screen.scroll_top..=screen.scroll_bottom).contains(&screen.cursor_row) {
+                        screen
+                            .cursor_row
+                            .saturating_sub(count)
+                            .max(screen.scroll_top)
+                    } else {
+                        screen.cursor_row.saturating_sub(count)
+                    };
                 screen.pending_wrap = false;
             }
             'B' => {
                 let screen = self.active_mut();
-                screen.cursor_row = (screen.cursor_row + count).min(screen.rows - 1);
+                screen.cursor_row =
+                    if (screen.scroll_top..=screen.scroll_bottom).contains(&screen.cursor_row) {
+                        (screen.cursor_row + count).min(screen.scroll_bottom)
+                    } else {
+                        (screen.cursor_row + count).min(screen.rows - 1)
+                    };
                 screen.pending_wrap = false;
             }
             'C' => {
@@ -662,17 +989,42 @@ impl Perform for TerminalState {
             }
             'd' => {
                 let screen = self.active_mut();
-                screen.cursor_row = count.saturating_sub(1).min(screen.rows - 1);
+                screen.cursor_row = if screen.origin_mode {
+                    (screen.scroll_top + count.saturating_sub(1)).min(screen.scroll_bottom)
+                } else {
+                    count.saturating_sub(1).min(screen.rows - 1)
+                };
                 screen.pending_wrap = false;
             }
             'H' | 'f' => {
                 let screen = self.active_mut();
-                screen.cursor_row = count.saturating_sub(1).min(screen.rows - 1);
+                screen.cursor_row = if screen.origin_mode {
+                    (screen.scroll_top + count.saturating_sub(1)).min(screen.scroll_bottom)
+                } else {
+                    count.saturating_sub(1).min(screen.rows - 1)
+                };
                 screen.cursor_col = second.saturating_sub(1).min(screen.cols - 1);
                 screen.pending_wrap = false;
             }
             'J' => self.erase_display(raw_param(params, 0)),
             'K' => self.erase_line(raw_param(params, 0)),
+            'I' => {
+                let steps = count.min(self.active().cols);
+                for _ in 0..steps {
+                    self.active_mut().tab_forward();
+                }
+            }
+            'Z' => {
+                let steps = count.min(self.active().cols);
+                for _ in 0..steps {
+                    self.active_mut().tab_backward();
+                }
+            }
+            'g' if !private => match raw_param(params, 0) {
+                0 => self.active_mut().clear_tab_stop(),
+                3 => self.active_mut().clear_all_tab_stops(),
+                _ => {}
+            },
             'm' => self.apply_sgr(params),
             'h' | 'l' => {
                 let enabled = action == 'h';
@@ -682,18 +1034,33 @@ impl Perform for TerminalState {
                             self.set_private_mode(usize::from(*mode), enabled);
                         }
                     }
+                } else {
+                    for param in params.iter() {
+                        if let Some(mode) = param.first() {
+                            self.set_mode(usize::from(*mode), enabled);
+                        }
+                    }
                 }
             }
             'r' if !private => {
-                let top = count.saturating_sub(1).min(self.active().rows - 1);
-                let bottom = second.saturating_sub(1).min(self.active().rows - 1);
+                let rows = self.active().rows;
+                let top = param(params, 0, 1).saturating_sub(1).min(rows - 1);
+                let bottom_raw = params
+                    .iter()
+                    .nth(1)
+                    .and_then(|param| param.first().copied())
+                    .map(usize::from)
+                    .unwrap_or(0);
+                let bottom = if bottom_raw == 0 {
+                    rows - 1
+                } else {
+                    bottom_raw.saturating_sub(1).min(rows - 1)
+                };
                 if top < bottom {
                     let screen = self.active_mut();
                     screen.scroll_top = top;
                     screen.scroll_bottom = bottom;
-                    screen.cursor_row = 0;
-                    screen.cursor_col = 0;
-                    screen.pending_wrap = false;
+                    screen.home_cursor();
                 }
             }
             's' if !private => self.active_mut().save_cursor(),
@@ -736,7 +1103,7 @@ impl Perform for TerminalState {
                     && screen.cursor_row <= screen.scroll_bottom
                 {
                     let row = screen.cursor_row;
-                    for _ in 0..count {
+                    for _ in 0..count.min(screen.scroll_bottom - row + 1) {
                         let start = row * screen.cols;
                         let end = (screen.scroll_bottom + 1) * screen.cols;
                         shift_right(&mut screen.cells, start, end, screen.cols);
@@ -751,7 +1118,7 @@ impl Perform for TerminalState {
                     && screen.cursor_row <= screen.scroll_bottom
                 {
                     let row = screen.cursor_row;
-                    for _ in 0..count {
+                    for _ in 0..count.min(screen.scroll_bottom - row + 1) {
                         let start = row * screen.cols;
                         let end = (screen.scroll_bottom + 1) * screen.cols;
                         shift_left(&mut screen.cells, start, end, screen.cols);
@@ -769,13 +1136,47 @@ impl Perform for TerminalState {
         }
     }
 
-    fn esc_dispatch(&mut self, _intermediates: &[u8], ignore: bool, byte: u8) {
+    fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
         if ignore {
             return;
+        }
+        match intermediates.first().copied() {
+            Some(b'(') | Some(b')') => {
+                match byte {
+                    b'0' => self
+                        .set_charset(intermediates.first().copied(), Charset::DecSpecialGraphics),
+                    b'B' => self.set_charset(intermediates.first().copied(), Charset::Ascii),
+                    _ => {}
+                }
+                return;
+            }
+            Some(b'#') if byte == b'8' => {
+                let attrs = self.active().current_attrs;
+                let rows = self.active().rows;
+                let cols = self.active().cols;
+                for row in 0..rows {
+                    for col in 0..cols {
+                        let index = row * cols + col;
+                        self.active_mut().cells[index] = Cell {
+                            symbol: "E".to_owned(),
+                            width: 1,
+                            continuation: false,
+                            attrs,
+                            hyperlink: None,
+                        };
+                    }
+                }
+                self.active_mut().home_cursor();
+                return;
+            }
+            Some(_) => return,
+            None => {}
         }
         match byte {
             b'7' => self.active_mut().save_cursor(),
             b'8' => self.active_mut().restore_cursor(),
+            b'=' => self.application_keypad = true,
+            b'>' => self.application_keypad = false,
             b'D' => self.line_feed(),
             b'E' => {
                 let screen = self.active_mut();
@@ -783,16 +1184,41 @@ impl Perform for TerminalState {
                 self.line_feed();
             }
             b'M' => self.active_mut().reverse_index(),
-            b'c' => self.primary.reset(),
+            b'H' => self.active_mut().set_tab_stop(),
+            b'c' => self.reset(),
             _ => {}
         }
     }
 
     fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
-        if params.len() >= 2 && (params[0] == b"0" || params[0] == b"2") {
-            let raw = String::from_utf8_lossy(params[1]);
-            let title: String = raw.chars().filter(|c| !c.is_control()).take(1024).collect();
-            self.title = Some(title);
+        let Some(command) = params.first().copied() else {
+            return;
+        };
+        match command {
+            b"0" | b"2" if params.len() >= 2 => {
+                if let Some(title) = sanitize_osc_text(params[1], 1024) {
+                    self.title = Some(title);
+                }
+            }
+            b"7" if params.len() >= 2 => {
+                if let Some(directory) = sanitize_osc_strict(params[1], 4096) {
+                    if directory
+                        .get(..7)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+                    {
+                        self.working_directory = Some(directory);
+                    }
+                }
+            }
+            b"8" if params.len() >= 3 => {
+                let hyperlink = if params[2].is_empty() {
+                    None
+                } else {
+                    sanitize_osc_strict(params[2], 2048).filter(|uri| is_safe_hyperlink(uri))
+                };
+                self.active_mut().current_hyperlink = hyperlink;
+            }
+            _ => {}
         }
     }
 }
@@ -835,9 +1261,11 @@ impl Terminal {
                 col: active.cursor_col,
                 visible: self.state.cursor_visible,
             },
+            modes: self.state.modes(),
             alternate_screen: self.state.use_alternate,
             bracketed_paste: self.state.bracketed_paste,
             title: self.state.title.clone(),
+            working_directory: self.state.working_directory.clone(),
             lines: active.lines(),
         }
     }
@@ -854,9 +1282,43 @@ impl Terminal {
         self.state.title.as_deref()
     }
 
+    pub fn working_directory(&self) -> Option<&str> {
+        self.state.working_directory.as_deref()
+    }
+
+    pub fn hyperlink_at(&self, row: usize, col: usize) -> Option<&str> {
+        let screen = self.state.active();
+        if row >= screen.rows || col >= screen.cols {
+            return None;
+        }
+        screen.cell(row, col).hyperlink.as_deref()
+    }
+
     pub fn bell_count(&self) -> u64 {
         self.state.bell_count
     }
+}
+
+fn sanitize_osc_text(bytes: &[u8], max_chars: usize) -> Option<String> {
+    let text: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(max_chars)
+        .collect();
+    (!text.is_empty()).then_some(text)
+}
+
+fn sanitize_osc_strict(bytes: &[u8], max_chars: usize) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    if text.chars().any(char::is_control) || text.chars().count() > max_chars {
+        return None;
+    }
+    (!text.is_empty()).then(|| text.into_owned())
+}
+
+fn is_safe_hyperlink(uri: &str) -> bool {
+    let lower = uri.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
 }
 
 fn raw_param(params: &Params, index: usize) -> usize {
@@ -983,5 +1445,118 @@ mod tests {
         assert_eq!(terminal.snapshot().rows, 3);
         assert_eq!(terminal.snapshot().cols, 6);
         assert_eq!(terminal.snapshot().lines[0], "abcd");
+    }
+
+    #[test]
+    fn supports_tab_stops_and_tab_controls() {
+        let mut terminal = Terminal::new(2, 24);
+
+        terminal.feed(b"\x1b[1;4H\x1bH");
+        terminal.feed(b"\x1b[1;1H\t");
+        assert_eq!(terminal.snapshot().cursor.col, 3);
+        terminal.feed(b"\x1b[Z");
+        assert_eq!(terminal.snapshot().cursor.col, 0);
+
+        terminal.feed(b"\x1b[1;4H\x1b[g\x1b[1;1H\t");
+        assert_eq!(terminal.snapshot().cursor.col, 8);
+        terminal.feed(b"\x1b[3g\x1b[1;1H\t");
+        assert_eq!(terminal.snapshot().cursor.col, 23);
+        terminal.feed(b"\x08");
+        assert_eq!(terminal.snapshot().cursor.col, 22);
+    }
+
+    #[test]
+    fn supports_insert_mode_and_character_editing() {
+        let mut terminal = Terminal::new(2, 6);
+        terminal.feed(b"abcd\x1b[1;1H\x1b[4hX");
+        assert_eq!(terminal.snapshot().lines[0], "Xabcd");
+        terminal.feed(b"\x1b[4l\x1b[1;2H\x1b[2P");
+        assert_eq!(terminal.snapshot().lines[0], "Xcd");
+        terminal.feed(b"\x1b[1;2H\x1b[2@");
+        assert_eq!(terminal.snapshot().lines[0], "X  cd");
+    }
+
+    #[test]
+    fn applies_origin_mode_and_scroll_region() {
+        let mut terminal = Terminal::new(5, 8);
+        terminal.feed(b"\x1b[2;4r\x1b[?6h\x1b[1;1Hone\x1b[2;1Htwo\x1b[3;1Hthree\x1b[3;1H\r\nnew");
+        let snapshot = terminal.snapshot();
+        assert!(snapshot.modes.origin_mode);
+        assert_eq!(snapshot.lines[1], "two");
+        assert_eq!(snapshot.lines[2], "three");
+        assert_eq!(snapshot.lines[3], "new");
+
+        terminal.feed(b"\x1b[?6l");
+        assert_eq!(terminal.snapshot().cursor.row, 0);
+        assert!(!terminal.snapshot().modes.origin_mode);
+    }
+
+    #[test]
+    fn maps_dec_special_graphics_charset() {
+        let mut terminal = Terminal::new(2, 12);
+        terminal.feed(b"\x1b(0lqqk\x1b(B");
+        assert_eq!(terminal.snapshot().lines[0], "┌──┐");
+    }
+
+    #[test]
+    fn handles_osc_hyperlinks_and_working_directory() {
+        let mut terminal = Terminal::new(2, 16);
+        terminal.feed(b"\x1b]7;file://host/tmp/work\x07");
+        assert_eq!(terminal.working_directory(), Some("file://host/tmp/work"));
+
+        terminal.feed(b"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\x");
+        assert_eq!(terminal.hyperlink_at(0, 0), Some("https://example.com"));
+        assert_eq!(terminal.hyperlink_at(0, 3), Some("https://example.com"));
+        assert_eq!(terminal.hyperlink_at(0, 4), None);
+
+        terminal.feed(b"\x1b]8;;javascript:alert(1)\x1b\\x");
+        assert_eq!(terminal.hyperlink_at(0, 5), None);
+    }
+
+    #[test]
+    fn exposes_common_private_modes_and_synchronized_output() {
+        let mut terminal = Terminal::new(2, 8);
+        terminal.feed(b"\x1b[?1h\x1b=\x1b[?5h\x1b[?12l\x1b[?1003h\x1b[?1004h\x1b[?2026h");
+        let modes = terminal.snapshot().modes;
+        assert!(modes.application_cursor_keys);
+        assert!(modes.application_keypad);
+        assert!(modes.reverse_video);
+        assert!(!modes.cursor_blink);
+        assert!(modes.mouse_button_reporting);
+        assert!(modes.mouse_drag_reporting);
+        assert!(modes.mouse_motion_reporting);
+        assert!(modes.focus_reporting);
+        assert!(modes.synchronized_output);
+
+        terminal.feed(b"\x1b[?1003l\x1b[?2026l");
+        let modes = terminal.snapshot().modes;
+        assert!(!modes.mouse_button_reporting);
+        assert!(!modes.mouse_drag_reporting);
+        assert!(!modes.mouse_motion_reporting);
+        assert!(!modes.synchronized_output);
+    }
+
+    #[test]
+    fn rejects_unsafe_hyperlinks_and_oversized_osc_values() {
+        let mut terminal = Terminal::new(2, 8);
+        terminal.feed(b"\x1b]7;javascript:alert(1)\x07");
+        assert_eq!(terminal.working_directory(), None);
+
+        let oversized = format!("\x1b]8;;https://example.com/{}\x1b\\x", "a".repeat(3000));
+        terminal.feed(oversized.as_bytes());
+        assert_eq!(terminal.hyperlink_at(0, 0), None);
+    }
+
+    #[test]
+    fn malformed_and_oversized_csi_sequences_do_not_corrupt_state() {
+        let mut terminal = Terminal::new(3, 8);
+        terminal.feed(b"\x1b[1;1Hok");
+        let mut oversized = Vec::from(b"\x1b[".as_slice());
+        oversized.extend(std::iter::repeat_n(b'9', 2048));
+        oversized.extend_from_slice(b";2Hignored");
+        terminal.feed(&oversized);
+        terminal.feed(b"\x1b[65535L\x1b[1;3Hstill");
+        assert!(terminal.plain_text().contains("still"));
+        assert_eq!(terminal.snapshot().cursor.row, 0);
     }
 }

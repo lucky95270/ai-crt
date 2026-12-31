@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 use crate::ws::send_sink_frame;
 
+const MAX_DIRECTORY_ENTRIES: usize = 100_000;
+
 struct UploadTransfer {
     target_path: String,
     temp_path: String,
@@ -83,7 +85,6 @@ impl FileSession {
                 let _ = send_file_response(sink, &response, output_seq).await;
             }
             Err(error) => {
-                self.drop_upload(request_id).await;
                 let _ = send_file_response(
                     sink,
                     &FileResponse::error(request_id, "file_error", error.to_string()),
@@ -162,6 +163,9 @@ impl FileSession {
             .await
             .map_err(|error| anyhow!("list {path}: {error}"))?;
         for entry in directory {
+            if entries.len() >= MAX_DIRECTORY_ENTRIES {
+                bail!("directory contains more than {MAX_DIRECTORY_ENTRIES} entries");
+            }
             let metadata = entry.metadata();
             let kind = match entry.file_type() {
                 FileType::Dir => FileKind::Directory,
@@ -230,14 +234,33 @@ impl FileSession {
         send_file_response(sink, &started, output_seq).await?;
 
         let mut buffer = vec![0_u8; FILE_CHUNK_SIZE];
+        let mut bytes_sent = 0_u64;
         loop {
+            let remaining = MAX_FILE_TRANSFER_LEN.saturating_sub(bytes_sent);
+            if remaining == 0 {
+                let mut probe = [0_u8; 1];
+                let count = file
+                    .read(&mut probe)
+                    .await
+                    .map_err(|error| anyhow!("read {path}: {error}"))?;
+                if count == 0 {
+                    break;
+                }
+                bail!(
+                    "file grew beyond the direct transfer limit of {MAX_FILE_TRANSFER_LEN} bytes"
+                );
+            }
+            let read_limit = (FILE_CHUNK_SIZE as u64).min(remaining) as usize;
             let count = file
-                .read(&mut buffer)
+                .read(&mut buffer[..read_limit])
                 .await
                 .map_err(|error| anyhow!("read {path}: {error}"))?;
             if count == 0 {
                 break;
             }
+            bytes_sent = bytes_sent
+                .checked_add(count as u64)
+                .ok_or_else(|| anyhow!("download byte count overflow"))?;
             let frame = Frame::new(
                 FrameKind::FileProgress,
                 *output_seq,
@@ -252,7 +275,7 @@ impl FileSession {
         }
         let mut completed = FileResponse::ok(request_id, "download_complete");
         completed.path = Some(path.to_owned());
-        completed.size = Some(size);
+        completed.size = Some(bytes_sent);
         send_file_response(sink, &completed, output_seq).await?;
         Ok(())
     }
@@ -264,7 +287,7 @@ impl FileSession {
         size: u64,
         overwrite: bool,
     ) -> Result<FileResponse> {
-        validate_path(&path)?;
+        validate_upload_target(&path)?;
         if size > MAX_FILE_TRANSFER_LEN {
             bail!(
                 "file is {size} bytes; this release limits direct transfers to {MAX_FILE_TRANSFER_LEN} bytes"
@@ -273,8 +296,13 @@ impl FileSession {
         if self.uploads.contains_key(&request_id) {
             bail!("request id {request_id} already has an active upload");
         }
-        if !overwrite && self.sftp.metadata(&path).await.is_ok() {
-            bail!("remote file already exists");
+        if let Ok(metadata) = self.sftp.symlink_metadata(&path).await {
+            if !metadata.file_type().is_file() {
+                bail!("remote upload target exists and is not a regular file");
+            }
+            if !overwrite {
+                bail!("remote file already exists");
+            }
         }
         let temp_path = make_temp_path(&path, request_id);
         let file = self
@@ -308,12 +336,23 @@ impl FileSession {
         payload: &[u8],
     ) -> Option<(u64, u64, Option<String>)> {
         let transfer = self.uploads.get_mut(&request_id)?;
+        let next_received =
+            match plan_upload_chunk(transfer.received, transfer.expected_size, payload.len()) {
+                Ok(next_received) => next_received,
+                Err(error) => {
+                    return Some((
+                        transfer.received,
+                        transfer.expected_size,
+                        Some(error.to_owned()),
+                    ));
+                }
+            };
         let error = match transfer.file.write_all(payload).await {
             Ok(()) => None,
             Err(error) => Some(format!("write upload chunk: {error}")),
         };
         if error.is_none() {
-            transfer.received = transfer.received.saturating_add(payload.len() as u64);
+            transfer.received = next_received;
         }
         Some((transfer.received, transfer.expected_size, error))
     }
@@ -343,25 +382,59 @@ impl FileSession {
             bail!("close upload: {error}");
         }
 
+        let target_exists = match self.sftp.symlink_metadata(&transfer.target_path).await {
+            Ok(metadata) => {
+                if !metadata.file_type().is_file() {
+                    let _ = self.sftp.remove_file(&transfer.temp_path).await;
+                    bail!("upload target exists and is not a regular file");
+                }
+                if !transfer.overwrite {
+                    let _ = self.sftp.remove_file(&transfer.temp_path).await;
+                    bail!("remote file already exists");
+                }
+                true
+            }
+            Err(_) => false,
+        };
+
+        let backup_path = if target_exists {
+            let backup_path = make_backup_path(&transfer.target_path, request_id);
+            if let Err(error) = self.sftp.rename(&transfer.target_path, &backup_path).await {
+                let _ = self.sftp.remove_file(&transfer.temp_path).await;
+                bail!("stage existing upload target: {error}");
+            }
+            Some(backup_path)
+        } else {
+            None
+        };
+
         if let Err(error) = self
             .sftp
             .rename(&transfer.temp_path, &transfer.target_path)
             .await
         {
-            if !transfer.overwrite {
-                let _ = self.sftp.remove_file(&transfer.temp_path).await;
-                return Err(anyhow!("rename upload into place: {error}"));
+            if let Some(backup_path) = &backup_path {
+                if let Err(restore_error) =
+                    self.sftp.rename(backup_path, &transfer.target_path).await
+                {
+                    tracing::error!(
+                        backup = %backup_path,
+                        target = %transfer.target_path,
+                        %restore_error,
+                        "upload replacement failed and the previous target could not be restored"
+                    );
+                }
             }
-            let _ = self.sftp.remove_file(&transfer.target_path).await;
-            if let Err(rename_error) = self
-                .sftp
-                .rename(&transfer.temp_path, &transfer.target_path)
-                .await
-            {
-                let _ = self.sftp.remove_file(&transfer.temp_path).await;
-                return Err(anyhow!(
-                    "rename upload into place after replacement: {rename_error}"
-                ));
+            let _ = self.sftp.remove_file(&transfer.temp_path).await;
+            return Err(anyhow!("rename upload into place: {error}"));
+        }
+        if let Some(backup_path) = backup_path {
+            if let Err(error) = self.sftp.remove_file(&backup_path).await {
+                tracing::warn!(
+                    path = %backup_path,
+                    %error,
+                    "upload succeeded but temporary backup cleanup failed"
+                );
             }
         }
         let mut response = FileResponse::ok(request_id, "upload_complete");
@@ -459,9 +532,12 @@ fn validate_path(path: &str) -> Result<()> {
 fn validate_mutable_path(path: &str) -> Result<()> {
     validate_path(path)?;
     let trimmed = path.trim_end_matches('/');
+    let final_component = trimmed.rsplit('/').next().unwrap_or(trimmed);
     if trimmed.is_empty()
         || trimmed == "."
         || trimmed == ".."
+        || final_component == "."
+        || final_component == ".."
         || path.split('/').any(|component| component == "..")
     {
         bail!("refusing to mutate the root or parent directory");
@@ -469,12 +545,52 @@ fn validate_mutable_path(path: &str) -> Result<()> {
     Ok(())
 }
 
-fn make_temp_path(path: &str, request_id: u32) -> String {
-    let marker = format!("ai-crt-{request_id}-{}", Uuid::new_v4().simple());
-    match path.rsplit_once('/') {
-        Some((directory, name)) => format!("{directory}/.{name}.{marker}.part"),
-        None => format!(".{path}.{marker}.part"),
+fn validate_upload_target(path: &str) -> Result<()> {
+    validate_mutable_path(path)?;
+    if path.ends_with('/') {
+        bail!("upload target must be a file path, not a directory");
     }
+    Ok(())
+}
+
+fn make_temp_path(path: &str, request_id: u32) -> String {
+    make_sidecar_path(
+        path,
+        &format!("part-{request_id}-{}", Uuid::new_v4().simple()),
+    )
+}
+
+fn make_backup_path(path: &str, request_id: u32) -> String {
+    make_sidecar_path(
+        path,
+        &format!("backup-{request_id}-{}", Uuid::new_v4().simple()),
+    )
+}
+
+fn make_sidecar_path(path: &str, suffix: &str) -> String {
+    let marker = format!("ai-crt-{suffix}");
+    match path.rsplit_once('/') {
+        Some(("", _)) => format!("/.{marker}"),
+        Some((directory, _)) => format!("{directory}/.{marker}"),
+        None => format!(".{marker}"),
+    }
+}
+
+fn plan_upload_chunk(
+    received: u64,
+    expected_size: u64,
+    payload_len: usize,
+) -> std::result::Result<u64, &'static str> {
+    if payload_len > FILE_CHUNK_SIZE {
+        return Err("upload chunk exceeds the 65536-byte protocol limit");
+    }
+    let next_received = received
+        .checked_add(payload_len as u64)
+        .ok_or("upload byte count overflow")?;
+    if next_received > expected_size {
+        return Err("upload exceeded the declared file size");
+    }
+    Ok(next_received)
 }
 
 fn kind_rank(kind: FileKind) -> u8 {
@@ -500,4 +616,66 @@ pub(crate) async fn send_file_error<S>(
         output_seq,
     )
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_validation_rejects_empty_null_and_oversized_values() {
+        assert!(validate_path("").is_err());
+        assert!(validate_path("bad\0path").is_err());
+        assert!(validate_path(&"a".repeat(4097)).is_err());
+        assert!(validate_path("/tmp/file").is_ok());
+    }
+
+    #[test]
+    fn mutable_paths_reject_root_dot_and_parent_components() {
+        for path in [
+            "/", ".", "..", "/tmp/.", "/tmp/..", "a/../b", "a/b/.", "a/b/..",
+        ] {
+            assert!(
+                validate_mutable_path(path).is_err(),
+                "{path} should be rejected"
+            );
+        }
+        assert!(validate_mutable_path("/tmp/file").is_ok());
+        assert!(validate_mutable_path("relative/file").is_ok());
+    }
+
+    #[test]
+    fn upload_target_rejects_directory_paths() {
+        assert!(validate_upload_target("/tmp/directory/").is_err());
+        assert!(validate_upload_target("/tmp/file").is_ok());
+        assert!(validate_upload_target("file").is_ok());
+    }
+
+    #[test]
+    fn sidecar_paths_stay_in_the_target_directory() {
+        assert!(make_temp_path("file.txt", 7).starts_with(".ai-crt-part-7-"));
+        assert!(make_temp_path("/file.txt", 7).starts_with("/.ai-crt-part-7-"));
+        assert!(make_temp_path("/tmp/file.txt", 7).starts_with("/tmp/.ai-crt-part-7-"));
+        assert!(make_backup_path("/tmp/file.txt", 8).starts_with("/tmp/.ai-crt-backup-8-"));
+        assert!(!make_temp_path("/tmp/file.txt", 7).contains("file.txt"));
+    }
+
+    #[test]
+    fn upload_chunk_plan_enforces_chunk_and_declared_size_limits() {
+        assert_eq!(plan_upload_chunk(0, 10, 10), Ok(10));
+        assert_eq!(
+            plan_upload_chunk(0, FILE_CHUNK_SIZE as u64, FILE_CHUNK_SIZE),
+            Ok(FILE_CHUNK_SIZE as u64)
+        );
+        assert!(plan_upload_chunk(0, 1, 2).is_err());
+        assert!(plan_upload_chunk(0, u64::MAX, FILE_CHUNK_SIZE + 1).is_err());
+        assert!(plan_upload_chunk(u64::MAX, u64::MAX, 1).is_err());
+    }
+
+    #[test]
+    fn directory_sort_places_directories_first() {
+        assert!(kind_rank(FileKind::Directory) < kind_rank(FileKind::File));
+        assert!(kind_rank(FileKind::File) < kind_rank(FileKind::Symlink));
+        assert!(kind_rank(FileKind::Symlink) < kind_rank(FileKind::Other));
+    }
 }

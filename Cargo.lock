@@ -109,8 +109,19 @@ version = "0.1.0"
 dependencies = [
  "ai-crt-protocol",
  "bytes",
+ "rand 0.10.5",
  "russh",
  "russh-sftp",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
+name = "ai-crt-telnet"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "socket2",
  "thiserror",
  "tokio",
 ]

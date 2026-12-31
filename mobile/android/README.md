@@ -17,15 +17,18 @@ Provide `AI_CRT_ANDROID_KEYSTORE`, `AI_CRT_ANDROID_STORE_PASSWORD`,
 release environment to sign a production APK/AAB. Without those variables,
 `assembleDebug` is the expected local package.
 
-For a launcher override during development:
+For a launcher override during development builds only:
 
 ```bash
 adb shell am start -n io.aicrt.app/.MainActivity \
   --es gateway https://crt.example.com
 ```
 
+Release builds ignore the `gateway` intent extra and use the build-time HTTPS
+gateway only, preventing another installed app from redirecting the WebView.
+
 The shell enforces HTTPS, rejects TLS errors and client-certificate prompts,
-disables cleartext traffic, and restricts navigation to the configured origin.
-Native Rust protocol bindings and USB serial/OTG support are planned separately;
-this shell currently uses the same browser client and WebSocket protocol as the
-PWA.
+disables cleartext traffic, restricts navigation to the configured origin, and
+supports Android's document picker for uploads. Native Rust protocol bindings,
+blob download saving, and USB serial/OTG support are planned separately; this
+shell currently uses the same browser client and WebSocket protocol as the PWA.

@@ -24,3 +24,6 @@ russh = { version = "0.67.1", default-features = false, features = [
 russh-sftp = "4.0.0"
 thiserror = { workspace = true }
 tokio = { workspace = true }
+
+[dev-dependencies]
+rand = "0.10.5"

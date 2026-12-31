@@ -12,7 +12,6 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use subtle::ConstantTimeEq;
-use tokio::sync::mpsc;
 use tokio::time::{self, Instant};
 use uuid::Uuid;
 
@@ -118,12 +117,16 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
 }
 
 async fn handle_ssh(mut socket: WebSocket, request: ConnectRequest) {
+    if let Err(message) = validate_ssh_request(&request) {
+        let _ = send_error(&mut socket, 0, "invalid_connect_request", message).await;
+        return;
+    }
     let password = match request.password.clone() {
         Some(password) if !password.is_empty() => password,
         _ => {
             let _ = send_error(
                 &mut socket,
-                frame_sequence(),
+                0,
                 "password_required",
                 "password authentication requires a non-empty password",
             )
@@ -164,9 +167,19 @@ async fn handle_ssh(mut socket: WebSocket, request: ConnectRequest) {
         };
 
     let session_id = Uuid::new_v4().to_string();
-    let sftp = connection.open_sftp().await;
-    let sftp_available = sftp.is_ok();
-    let mut file_session = sftp.ok().map(FileSession::new);
+    let sftp = match time::timeout(Duration::from_secs(10), connection.open_sftp()).await {
+        Ok(Ok(sftp)) => Some(sftp),
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "SFTP subsystem is unavailable for this SSH session");
+            None
+        }
+        Err(_) => {
+            tracing::debug!("SFTP subsystem negotiation timed out");
+            None
+        }
+    };
+    let sftp_available = sftp.is_some();
+    let mut file_session = sftp.map(FileSession::new);
     let result = ConnectResult {
         ok: true,
         session_id,
@@ -217,8 +230,9 @@ async fn handle_ssh(mut socket: WebSocket, request: ConnectRequest) {
                         };
                         match frame.kind {
                             FrameKind::PtyInput => {
-                                if let Err(error) = writer.send_data(Bytes::from(frame.payload.to_vec())).await {
-                                    let _ = send_sink_error(&mut sink, frame.seq, "ssh_write_failed", &error.to_string()).await;
+                                let seq = frame.seq;
+                                if let Err(error) = writer.send_data(frame.payload).await {
+                                    let _ = send_sink_error(&mut sink, seq, "ssh_write_failed", &error.to_string()).await;
                                     break;
                                 }
                             }
@@ -389,7 +403,12 @@ async fn handle_ssh(mut socket: WebSocket, request: ConnectRequest) {
     }
 
     if let Some(files) = &mut file_session {
-        files.cleanup().await;
+        if time::timeout(Duration::from_secs(5), files.cleanup())
+            .await
+            .is_err()
+        {
+            tracing::warn!("timed out while cleaning up pending SFTP uploads");
+        }
     }
     if !connection_closed {
         let _ = reader.disconnect().await;
@@ -397,14 +416,13 @@ async fn handle_ssh(mut socket: WebSocket, request: ConnectRequest) {
     let _ = sink.send(Message::Close(None)).await;
 }
 
-fn frame_sequence() -> u32 {
-    0
-}
-
 fn authorized(request: &ConnectRequest, expected_token: Option<&str>) -> bool {
     let Some(expected) = expected_token else {
         return true;
     };
+    if expected.is_empty() {
+        return false;
+    }
     let Some(actual) = request.auth_token.as_deref() else {
         return false;
     };
@@ -491,8 +509,54 @@ where
     *output_seq = output_seq.wrapping_add(1);
 }
 
-#[allow(dead_code)]
-async fn _channel_placeholder(_: mpsc::Sender<Frame>) {}
+fn validate_ssh_request(request: &ConnectRequest) -> Result<(), &'static str> {
+    if request.host.is_empty()
+        || request.host.len() > 255
+        || request
+            .host
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return Err("SSH host must be 1-255 non-whitespace characters");
+    }
+    if request.port == 0 {
+        return Err("SSH port must be between 1 and 65535");
+    }
+    if request.username.is_empty()
+        || request.username.len() > 255
+        || request.username.chars().any(char::is_control)
+    {
+        return Err("SSH username must be 1-255 characters without control characters");
+    }
+    if request
+        .password
+        .as_deref()
+        .is_some_and(|password| password.len() > 8192)
+    {
+        return Err("SSH password is too long");
+    }
+    if request.terminal.is_empty()
+        || request.terminal.len() > 128
+        || request
+            .terminal
+            .bytes()
+            .any(|byte| !(0x21..=0x7e).contains(&byte))
+    {
+        return Err("terminal name must be 1-128 printable ASCII characters");
+    }
+    if let Some(fingerprint) = request.expected_fingerprint.as_deref() {
+        let fingerprint = fingerprint.trim();
+        if fingerprint.is_empty()
+            || fingerprint.len() > 512
+            || fingerprint.chars().any(|character| character.is_control())
+        {
+            return Err("host-key fingerprint is invalid or too long");
+        }
+    } else if request.host_key_policy == ai_crt_protocol::HostKeyPolicy::Strict {
+        return Err("strict host-key policy requires a SHA-256 fingerprint");
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -517,5 +581,76 @@ mod tests {
         ));
         headers.insert("origin", "https://evil.example".parse().unwrap());
         assert!(!origin_allowed(&headers, &[]));
+    }
+
+    #[test]
+    fn origin_without_header_is_allowed_for_non_browser_clients() {
+        let headers = HeaderMap::new();
+        assert!(origin_allowed(&headers, &[]));
+    }
+
+    #[test]
+    fn origin_rejects_malformed_and_null_values() {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "localhost:8787".parse().unwrap());
+        headers.insert("origin", "null".parse().unwrap());
+        assert!(!origin_allowed(&headers, &[]));
+        headers.insert("origin", "not-an-origin".parse().unwrap());
+        assert!(!origin_allowed(&headers, &[]));
+    }
+
+    #[test]
+    fn empty_configured_gateway_token_rejects_all_clients() {
+        let request = ConnectRequest {
+            auth_token: Some(String::new()),
+            host: "example.com".to_owned(),
+            port: 22,
+            username: "alice".to_owned(),
+            password: Some("secret".to_owned()),
+            cols: 80,
+            rows: 24,
+            terminal: "xterm-256color".to_owned(),
+            host_key_policy: ai_crt_protocol::HostKeyPolicy::TrustOnFirstUse,
+            expected_fingerprint: None,
+        };
+        assert!(!authorized(&request, Some("")));
+        assert!(!authorized(&request, Some("configured-token")));
+    }
+
+    #[test]
+    fn ssh_request_validation_bounds_untrusted_fields() {
+        let valid = ConnectRequest {
+            auth_token: None,
+            host: "server.example.com".to_owned(),
+            port: 2222,
+            username: "alice".to_owned(),
+            password: Some("secret".to_owned()),
+            cols: 120,
+            rows: 36,
+            terminal: "xterm-256color".to_owned(),
+            host_key_policy: ai_crt_protocol::HostKeyPolicy::TrustOnFirstUse,
+            expected_fingerprint: None,
+        };
+        assert!(validate_ssh_request(&valid).is_ok());
+
+        let mut invalid = valid.clone();
+        invalid.host = "bad host".to_owned();
+        assert!(validate_ssh_request(&invalid).is_err());
+
+        let mut invalid = valid.clone();
+        invalid.port = 0;
+        assert!(validate_ssh_request(&invalid).is_err());
+
+        let mut invalid = valid.clone();
+        invalid.username = "bad\nuser".to_owned();
+        assert!(validate_ssh_request(&invalid).is_err());
+
+        let mut invalid = valid.clone();
+        invalid.terminal = "xterm\n".to_owned();
+        assert!(validate_ssh_request(&invalid).is_err());
+
+        let mut invalid = valid;
+        invalid.host_key_policy = ai_crt_protocol::HostKeyPolicy::Strict;
+        assert!(validate_ssh_request(&invalid).is_err());
     }
 }
