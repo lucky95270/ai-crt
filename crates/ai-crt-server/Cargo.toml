@@ -1,0 +1,22 @@
+[package]
+name = "ai-crt-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ai-crt-protocol = { path = "../ai-crt-protocol" }
+ai-crt-ssh = { path = "../ai-crt-ssh" }
+anyhow = { workspace = true }
+axum = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+russh-sftp = "4.0.0"
+serde = { workspace = true }
+serde_json = { workspace = true }
+subtle = { workspace = true }
+tokio = { workspace = true }
+tower-http = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }

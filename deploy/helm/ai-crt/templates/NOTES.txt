@@ -1,0 +1,5 @@
+ai-crt is available inside the cluster at:
+  http://{{ include "ai-crt.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+
+The gateway requires the token stored in Secret {{ include "ai-crt.authSecretName" . }}.
+Terminate TLS at the ingress or service mesh before exposing SSH credentials to users.

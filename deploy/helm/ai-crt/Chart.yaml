@@ -1,0 +1,14 @@
+apiVersion: v2
+name: ai-crt
+description: Clean-room low-latency remote terminal and file-transfer gateway
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/lucky95270/ai-crt
+sources:
+  - https://github.com/lucky95270/ai-crt
+keywords:
+  - terminal
+  - ssh
+  - sftp
+  - remote-access

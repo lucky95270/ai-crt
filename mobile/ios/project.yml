@@ -1,0 +1,26 @@
+name: AICrt
+options:
+  bundleIdPrefix: io.aicrt
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    DEVELOPMENT_TEAM: ""
+targets:
+  AICrt:
+    type: application
+    platform: iOS
+    sources:
+      - path: AICrt
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.aicrt.app
+        PRODUCT_NAME: AI CRT
+        INFOPLIST_FILE: AICrt/Info.plist
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        AICRT_GATEWAY_URL: "https://localhost:8787"
+        CODE_SIGN_STYLE: Automatic
+    scheme:
+      testTargets: []

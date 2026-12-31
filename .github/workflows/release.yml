@@ -1,0 +1,274 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - working-directory: web
+        run: npm ci --no-audit --no-fund
+      - working-directory: web
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+
+  native:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            platform: linux-aarch64
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - run: cargo build --locked --release -p ai-crt --target ${{ matrix.target }}
+      - name: Package Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_REF_NAME" != "$version" ] || version="0.0.0-dev"
+          name="ai-crt_${version}_${PLATFORM}"
+          mkdir -p "dist/$name/web"
+          cp "target/${TARGET}/release/ai-crt" "dist/$name/"
+          cp -R web/dist/. "dist/$name/web/"
+          cp README.md LICENSE "dist/$name/"
+          tar -C dist -czf "dist/${name}.tar.gz" "$name"
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          if (-not $env:GITHUB_REF_NAME.StartsWith('v')) { $version = '0.0.0-dev' }
+          $name = "ai-crt_${version}_${{ matrix.platform }}"
+          $stage = "dist/$name"
+          New-Item -ItemType Directory -Force -Path "$stage/web" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/ai-crt.exe" "$stage/"
+          Copy-Item "web/dist/*" "$stage/web/" -Recurse
+          Copy-Item README.md, LICENSE "$stage/"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  sbom:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.spdx.json
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    env:
+      KEYSTORE_BASE64: ${{ secrets.AI_CRT_ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Decode Android signing material
+        if: env.KEYSTORE_BASE64 != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ai-crt-release.jks"
+          {
+            echo "AI_CRT_ANDROID_KEYSTORE=$RUNNER_TEMP/ai-crt-release.jks"
+            echo "AI_CRT_ANDROID_STORE_PASSWORD=${{ secrets.AI_CRT_ANDROID_STORE_PASSWORD }}"
+            echo "AI_CRT_ANDROID_KEY_ALIAS=${{ secrets.AI_CRT_ANDROID_KEY_ALIAS }}"
+            echo "AI_CRT_ANDROID_KEY_PASSWORD=${{ secrets.AI_CRT_ANDROID_KEY_PASSWORD }}"
+          } >> "$GITHUB_ENV"
+      - name: Build Android package
+        shell: bash
+        env:
+          AI_CRT_GATEWAY: ${{ vars.AI_CRT_GATEWAY_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gateway="${AI_CRT_GATEWAY:-https://localhost:8787}"
+          if [ -n "${AI_CRT_ANDROID_KEYSTORE:-}" ]; then
+            gradle -p mobile/android -PaiCrtGatewayUrl="$gateway" assembleRelease bundleRelease
+            cp mobile/android/app/build/outputs/apk/release/*.apk dist/
+            cp mobile/android/app/build/outputs/bundle/release/*.aab dist/
+          else
+            gradle -p mobile/android -PaiCrtGatewayUrl="$gateway" assembleDebug
+            cp mobile/android/app/build/outputs/apk/debug/*.apk dist/ai-crt_android_debug.apk
+          fi
+          sha256sum dist/* > dist/SHA256SUMS-android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*
+          if-no-files-found: error
+
+  helm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - run: helm package deploy/helm/ai-crt --destination dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helm-chart
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  container:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: ${{ matrix.platform }}
+          push: true
+          tags: ghcr.io/lucky95270/ai-crt:${{ github.ref_name }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/lucky95270/ai-crt
+            org.opencontainers.image.version=${{ github.ref_name }}
+      - name: Save digest
+        shell: bash
+        run: echo "${{ steps.build.outputs.digest }}" > "digest-${{ matrix.arch }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}.txt
+          if-no-files-found: error
+
+  publish-container:
+    needs: container
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Merge architecture manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          amd64="$(tr -d '\r\n' < digests/digest-amd64/digest-amd64.txt)"
+          arm64="$(tr -d '\r\n' < digests/digest-arm64/digest-arm64.txt)"
+          docker buildx imagetools create \
+            -t "ghcr.io/lucky95270/ai-crt:${GITHUB_REF_NAME}" \
+            "ghcr.io/lucky95270/ai-crt@${amd64}" \
+            "ghcr.io/lucky95270/ai-crt@${arm64}"
+
+  publish-release:
+    runs-on: ubuntu-24.04
+    needs: [native, sbom, android, helm, publish-container]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Flatten artifacts and generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          find dist -mindepth 1 -maxdepth 1 -type d ! -name release -exec sh -c '
+            for dir; do cp -a "$dir"/. dist/; done
+          ' sh {} +
+          find dist -mindepth 2 -type f -delete
+          find dist -mindepth 2 -type d -empty -delete
+          cd dist
+          sha256sum -- * > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: dist/*
+          if-no-files-found: error
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --generate-notes --verify-tag

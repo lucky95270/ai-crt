@@ -1,0 +1,20 @@
+[package]
+name = "ai-crt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ai-crt"
+path = "src/main.rs"
+
+[dependencies]
+ai-crt-protocol = { path = "../../crates/ai-crt-protocol" }
+ai-crt-server = { path = "../../crates/ai-crt-server" }
+anyhow = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

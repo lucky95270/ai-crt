@@ -1,0 +1,33 @@
+[Unit]
+Description=ai-crt remote terminal gateway
+Documentation=https://github.com/lucky95270/ai-crt
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ai-crt
+Group=ai-crt
+EnvironmentFile=/etc/ai-crt/ai-crt.env
+ExecStart=/usr/local/bin/ai-crt serve --bind 0.0.0.0:8787 --web-root /usr/share/ai-crt/web
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

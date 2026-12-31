@@ -1,0 +1,25 @@
+# Local working material and license-bypass artifacts are never committed.
+/原始便捷包/
+
+/target/
+/web/node_modules/
+/web/dist/
+/web/.vite/
+
+*.pdb
+*.log
+.env
+.env.*
+!.env.example
+
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+.gradle/
+**/build/
+mobile/android/local.properties
+mobile/ios/AICrt.xcodeproj/
+DerivedData/
+*.iml

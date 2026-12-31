@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-crt
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ai-crt
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ai-crt
+    spec:
+      serviceAccountName: ai-crt
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ai-crt
+          image: ghcr.io/lucky95270/ai-crt:0.1.0
+          args:
+            - serve
+            - --bind
+            - 0.0.0.0:8787
+            - --web-root
+            - /app/web
+          ports:
+            - name: http
+              containerPort: 8787
+          env:
+            - name: AI_CRT_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: ai-crt-auth
+                  key: token
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ai-crt
+automountServiceAccountToken: false

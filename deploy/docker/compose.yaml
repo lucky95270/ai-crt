@@ -1,0 +1,24 @@
+services:
+  ai-crt:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: ghcr.io/lucky95270/ai-crt:dev
+    restart: unless-stopped
+    environment:
+      AI_CRT_AUTH_TOKEN: ${AI_CRT_AUTH_TOKEN:?Set AI_CRT_AUTH_TOKEN to a strong random value}
+      RUST_LOG: ${RUST_LOG:-ai_crt_server=info}
+    ports:
+      - "${AI_CRT_PORT:-8787}:8787"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8787/api/v1/health"]
+      interval: 20s
+      timeout: 4s
+      retries: 3
