@@ -7,6 +7,7 @@ param(
     [string]$AndroidGatewayUrl = "https://localhost:8787",
     [string]$RdpAgentVersion = "0.2.0",
     [string]$RdpAgentExe = "",
+    [string]$NsisExe = "",
     [string]$LinuxRdpAgentX64 = "",
     [string]$LinuxRdpAgentArm64 = "",
     [switch]$SkipWindows,
@@ -199,6 +200,26 @@ if (-not $SkipWindows) {
     $archive = Join-Path $dist "$name.zip"
     Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -Force
     $artifacts += $archive
+
+    $nsis = if ($NsisExe -and (Test-Path -LiteralPath $NsisExe)) { $NsisExe }
+        elseif ($env:NSIS_EXE -and (Test-Path -LiteralPath $env:NSIS_EXE)) { $env:NSIS_EXE }
+        elseif (Test-Path -LiteralPath "C:\Program Files (x86)\NSIS\makensis.exe") { "C:\Program Files (x86)\NSIS\makensis.exe" }
+        else { $null }
+    if ($nsis) {
+        $setupOut = Join-Path $dist "$name-setup.exe"
+        Copy-Item -LiteralPath (Join-Path $root "packaging\windows\ai-crt.nsi") -Destination (Join-Path $stage "ai-crt.nsi") -Force
+        Push-Location $stage
+        try {
+            & $nsis "/DVERSION=$Version" "/DOUTFILE=$setupOut" "ai-crt.nsi" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "NSIS installer build failed" }
+        } finally {
+            Pop-Location
+            Remove-Item -LiteralPath (Join-Path $stage "ai-crt.nsi") -Force -ErrorAction SilentlyContinue
+        }
+        $artifacts += $setupOut
+    } else {
+        Write-Warning "makensis was not found; Windows setup.exe installer was not produced (pass -NsisExe)"
+    }
 }
 
 if (-not $SkipWsl) {

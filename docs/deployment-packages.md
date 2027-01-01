@@ -41,6 +41,7 @@ convention is consumed by `latest.json` (`tools/release-manifest.mjs`).
 | Linux | aarch64 | `ai-crt-v0.2.1-linux-aarch64.rpm` | RPM aarch64 package |
 | Windows | x86_64 | `ai-crt-v0.2.1-windows-x86_64.zip` | `ai-crt.exe`, `ironrdp-agent.exe`, `web/`, `ai-crt-desktop.cmd`, `ai-crt-serve.cmd`, `README.md`, `LICENSE` |
 | Windows | aarch64 | `ai-crt-v0.2.1-windows-aarch64.zip` | Windows on ARM bundle (same contents) |
+| Windows | x86_64 | `ai-crt-v0.2.1-windows-x86_64-setup.exe` | NSIS 安装器（每用户安装到 `%LOCALAPPDATA%\Programs\AI CRT`，创建开始菜单/桌面快捷方式、卸载项；支持 `/S` 静默安装、`/D=<dir>` 自定义目录） |
 | macOS | universal (x86_64 + arm64) | `ai-crt-v0.2.1-macos-universal.tar.gz` | universal `ai-crt`, universal `ironrdp-agent`, `web/`, `AI CRT.command`, `start-ai-crt.sh` |
 | Android | universal (arm64-v8a, armeabi-v7a, x86_64, x86) | `ai-crt-v0.2.1-android-universal.apk` and `.aab` | complete app: bundled web UI (`assets/web/`) + embedded Rust gateway for all four ABIs (`lib/<abi>/libaicrt.so`, ~14 MB APK); in-app ⚙ settings enable/disable the embedded service and set the web port; release-signed when keystore secrets are configured, otherwise `ai-crt-v0.2.1-android-universal-debug.apk` |
 | iOS | universal | `ai-crt-v0.2.1-ios-universal-unsigned.xcarchive.zip` | complete web UI bundled in the app (`web/`), in-app ⚙ settings enable/disable the gateway connection and set host/port, bundled offline UI fallback; unsigned Xcode archive (sign with your Apple team) |

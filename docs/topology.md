@@ -40,7 +40,7 @@ Layer 1  客户端/部署包（每个包都内置 Web 开关能力：开启或�
 | mobile → iOS → arm64 设备 | `ios-universal-unsigned.xcarchive.zip` | 内嵌 Web UI + `libai_crt_mobile.a`（进程内网关），⚙ 设置开关与端口 |
 | mobile → HarmonyOS → ARM64 | `harmonyos-universal-pwa.tar.gz`（完整 Web 应用，可打包 HAP） | PWA 离线界面 + 连接网关，网关端控制 Web 开关 |
 | desktop/server → 二进制 → x86_64/aarch64 | 各平台 `tar.gz`/`zip` 中的 `ai-crt`、`ai-crt-gui` | CLI 与原生窗口程序 |
-| desktop/server → Windows 各版本 (x64/arm64) | `windows-x86_64.zip`、`windows-aarch64.zip` | `AI CRT.exe`（原生窗口，内置完整功能与 Web 服务开关）、`ai-crt.exe`、`ironrdp-agent.exe`、`web/` |
+| desktop/server → Windows 各版本 (x64/arm64) | `windows-x86_64.zip`、`windows-aarch64.zip`、`windows-x86_64-setup.exe`（NSIS 安装器） | zip 便携包 + setup.exe 安装器（每用户安装，创建开始菜单/桌面快捷方式与卸载项）；含 `AI CRT.exe`（原生窗口，内置完整功能与 Web 服务开关）、`ai-crt.exe`、`ironrdp-agent.exe`、`web/` |
 | desktop/server → macOS 各版本 (x86_64+arm64) | `macos-universal.tar.gz` | `ai-crt`、`ai-crt-gui`、`ironrdp-agent` 通用二进制 |
 | desktop/server → 统信/麒麟各版本 | 同 Linux `.deb`/`.rpm`（x86_64/aarch64） | UOS/Kylin 兼容 Debian/RPM 家族 |
 | container → docker/containerd/podman → amd64/arm64 | `ghcr.io/lucky95270/ai-crt:v<ver>`、`linux-amd64-docker.tar.gz`、`linux-arm64-docker.tar.gz` | OCI 镜像（同时可用于 containerd/podman `load`） |

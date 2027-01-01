@@ -191,6 +191,23 @@ jobs:
           Copy-Item README.md, LICENSE "$stage/"
           Copy-Item deploy/desktop/ai-crt-desktop.cmd, deploy/desktop/ai-crt-serve.cmd "$stage/"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip"
+      - name: Build Windows NSIS installer
+        shell: pwsh
+        run: |
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          $name = "ai-crt-v${version}-${{ matrix.platform }}"
+          choco install nsis -y --no-progress
+          $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          Copy-Item packaging/windows/ai-crt.nsi "dist/$name/ai-crt.nsi"
+          Push-Location "dist/$name"
+          try {
+            & $nsis "/DVERSION=$version" "/DOUTFILE=$PWD\..\$name-setup.exe" ai-crt.nsi
+            if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          } finally {
+            Pop-Location
+          }
+          Remove-Item "dist/$name/ai-crt.nsi" -Force
+          Get-Item "dist/$name-setup.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}

@@ -118,6 +118,10 @@ export function inferAsset(rawName) {
   if (match) {
     return { platform: "macos", arch: "universal", kind: match[3] };
   }
+  match = /^ai-crt-v.+?-(windows)-(x86_64|aarch64)-setup\.exe$/.exec(name);
+  if (match) {
+    return { platform: "windows", arch: normalizeArch(match[2]), kind: "setup.exe" };
+  }
   match = /^ai-crt-v.+?-(web|harmonyos)-(universal)-pwa\.(tar\.gz|zip)$/.exec(name);
   if (match) {
     return { platform: match[1], arch: "universal", kind: "pwa" };
