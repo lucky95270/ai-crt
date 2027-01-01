@@ -94,6 +94,12 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - name: Provide bundled web assets for the CI compile check
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p mobile/ios/AICrt/web
+          printf '<!doctype html><title>AI CRT</title>' > mobile/ios/AICrt/web/index.html
       - run: brew install xcodegen
       - working-directory: mobile/ios
         run: xcodegen generate
