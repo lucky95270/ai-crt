@@ -79,7 +79,7 @@ export function inferAsset(name) {
   if (match) {
     return { platform: "container", arch: normalizeArch(match[2]), kind: "docker-archive" };
   }
-  match = /^ai-crt_[^_]+_(ios|android|harmony)_(universal)\.xcarchive\.zip$/.exec(name);
+  match = /^ai-crt_[^_]+_(ios|android|harmony)_(unsigned|universal)\.xcarchive\.zip$/.exec(name);
   if (match) {
     return {
       platform: match[1] === "harmony" ? "harmonyos" : match[1],

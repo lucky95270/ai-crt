@@ -143,6 +143,9 @@ SHA-256 and size:
 
 - `ai-crt update check --feed <url-or-path>` compares the local binary with the
   feed and prints the matching download asset (`--json` for automation).
+- `ai-crt update download --feed <url-or-path> [--output <dir>]` downloads the
+  best matching asset for the running platform/architecture, verifies its
+  SHA-256 against the feed and moves it into the output directory.
 - `ai-crt serve --update-feed <url-or-path>` (or `AI_CRT_UPDATE_FEED`) exposes
   `GET /api/v1/update`; the web client checks it on startup and shows an
   update banner with a link to the release notes. Successful checks are cached

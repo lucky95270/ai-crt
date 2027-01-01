@@ -30,6 +30,14 @@ pub enum UpdateError {
     WrongProduct(String),
     #[error("update feed file could not be read: {0}")]
     Io(#[from] std::io::Error),
+    #[error("the selected release asset has no download URL")]
+    AssetMissingUrl,
+    #[error("release asset name is unsafe: {0}")]
+    UnsafeAssetName(String),
+    #[error("downloaded checksum {actual} does not match the feed checksum {expected}")]
+    ChecksumMismatch { expected: String, actual: String },
+    #[error("no release asset matches platform {platform} and architecture {arch}")]
+    NoMatchingAsset { platform: String, arch: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -89,6 +97,113 @@ impl UpdateStatus {
             assets: Vec::new(),
         }
     }
+
+    /// Pick the best release asset for the running platform and architecture.
+    /// Archive bundles (`tar.gz`, `zip`) win over distribution packages.
+    pub fn matching_asset(&self, platform: &str, arch: &str) -> Option<&UpdateAsset> {
+        self.assets
+            .iter()
+            .filter(|asset| {
+                asset.platform.as_deref() == Some(platform) && asset.arch.as_deref() == Some(arch)
+            })
+            .min_by_key(|asset| match asset.kind.as_deref() {
+                Some("tar.gz") | Some("zip") => 0,
+                Some("deb") | Some("rpm") | Some("apk") | Some("aab") | Some("ipa") => 1,
+                _ => 2,
+            })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DownloadedAsset {
+    pub asset: UpdateAsset,
+    pub path: std::path::PathBuf,
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// Download a release asset, verify its SHA-256 against the feed and move it
+/// into `output_dir`.
+pub fn download_asset(
+    asset: &UpdateAsset,
+    output_dir: &Path,
+) -> Result<DownloadedAsset, UpdateError> {
+    let url = asset.url.as_deref().ok_or(UpdateError::AssetMissingUrl)?;
+    let name = safe_asset_name(&asset.name)?;
+    std::fs::create_dir_all(output_dir)?;
+    let destination = output_dir.join(&name);
+    let temporary = output_dir.join(format!(".{name}.download-{}", std::process::id()));
+    let result = (|| -> Result<DownloadedAsset, UpdateError> {
+        if let Some(path) = local_source(url) {
+            std::fs::copy(&path, &temporary)?;
+        } else if url.starts_with("https://") || url.starts_with("http://") {
+            let output = Command::new("curl")
+                .args(["-fsSL", "--max-time", "600", "-o"])
+                .arg(&temporary)
+                .arg(url)
+                .output()
+                .map_err(|error| UpdateError::Curl(error.to_string()))?;
+            if !output.status.success() {
+                let detail = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                return Err(UpdateError::Fetch(if detail.is_empty() {
+                    format!("curl exited with {}", output.status)
+                } else {
+                    detail
+                }));
+            }
+        } else {
+            return Err(UpdateError::InvalidFeed);
+        }
+        let bytes = std::fs::read(&temporary)?;
+        let actual = sha256_hex(&bytes);
+        if let Some(expected) = asset.sha256.as_deref() {
+            let expected = expected.trim().to_ascii_lowercase();
+            if !expected.is_empty() && expected != actual {
+                return Err(UpdateError::ChecksumMismatch { expected, actual });
+            }
+        }
+        std::fs::rename(&temporary, &destination)?;
+        Ok(DownloadedAsset {
+            asset: asset.clone(),
+            path: destination,
+            sha256: actual,
+            size: bytes.len() as u64,
+        })
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+fn safe_asset_name(name: &str) -> Result<String, UpdateError> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.chars().any(char::is_control)
+    {
+        return Err(UpdateError::UnsafeAssetName(name.to_owned()));
+    }
+    Ok(name.to_owned())
+}
+
+fn local_source(url: &str) -> Option<String> {
+    if let Some(path) = url.strip_prefix("file://") {
+        return Some(path.to_owned());
+    }
+    if !url.contains("://") && Path::new(url).is_file() {
+        return Some(url.to_owned());
+    }
+    None
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
 }
 
 /// Fetch and validate an update feed.
@@ -321,5 +436,83 @@ mod tests {
         let (platform, arch) = target_platform();
         assert!(!platform.is_empty());
         assert!(!arch.is_empty());
+    }
+
+    #[test]
+    fn downloads_and_verifies_assets() {
+        let dir =
+            std::env::temp_dir().join(format!("ai-crt-update-download-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let payload = b"ai-crt release payload";
+        let source = dir.join("asset.bin");
+        fs::write(&source, payload).unwrap();
+        let asset = UpdateAsset {
+            name: "ai-crt_0.3.0_linux_x86_64.tar.gz".to_owned(),
+            platform: Some("linux".to_owned()),
+            arch: Some("x86_64".to_owned()),
+            kind: Some("tar.gz".to_owned()),
+            url: Some(format!("file://{}", source.display())),
+            sha256: Some(sha256_hex(payload)),
+            size: Some(payload.len() as u64),
+        };
+        let out = dir.join("out");
+        let downloaded = download_asset(&asset, &out).expect("download");
+        assert_eq!(fs::read(&downloaded.path).unwrap(), payload);
+        assert_eq!(downloaded.sha256, sha256_hex(payload));
+
+        let mut bad = asset.clone();
+        bad.sha256 = Some("00".repeat(32));
+        assert!(matches!(
+            download_asset(&bad, &out),
+            Err(UpdateError::ChecksumMismatch { .. })
+        ));
+        let mut unsafe_name = asset.clone();
+        unsafe_name.name = "../escape.bin".to_owned();
+        assert!(matches!(
+            download_asset(&unsafe_name, &out),
+            Err(UpdateError::UnsafeAssetName(_))
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selects_archive_over_distribution_packages() {
+        let asset = |name: &str, platform: &str, arch: &str, kind: &str| UpdateAsset {
+            name: name.to_owned(),
+            platform: Some(platform.to_owned()),
+            arch: Some(arch.to_owned()),
+            kind: Some(kind.to_owned()),
+            url: None,
+            sha256: None,
+            size: None,
+        };
+        let status = UpdateStatus {
+            configured: true,
+            current_version: "0.2.0".to_owned(),
+            latest_version: Some("0.3.0".to_owned()),
+            update_available: true,
+            tag: None,
+            release_url: None,
+            published_at: None,
+            assets: vec![
+                asset("a.deb", "linux", "x86_64", "deb"),
+                asset("a.tar.gz", "linux", "x86_64", "tar.gz"),
+                asset("a.zip", "windows", "x86_64", "zip"),
+            ],
+        };
+        assert_eq!(
+            status
+                .matching_asset("linux", "x86_64")
+                .and_then(|asset| asset.kind.as_deref()),
+            Some("tar.gz")
+        );
+        assert_eq!(
+            status
+                .matching_asset("windows", "x86_64")
+                .and_then(|asset| asset.kind.as_deref()),
+            Some("zip")
+        );
+        assert!(status.matching_asset("linux", "aarch64").is_none());
     }
 }

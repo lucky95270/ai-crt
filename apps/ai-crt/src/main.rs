@@ -5,7 +5,7 @@ mod scp;
 mod sftp;
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
@@ -108,6 +108,17 @@ enum UpdateAction {
         /// URL or local path of the latest.json release manifest.
         #[arg(long, env = "AI_CRT_UPDATE_FEED")]
         feed: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Download and SHA-256 verify the matching asset when an update exists.
+    Download {
+        /// URL or local path of the latest.json release manifest.
+        #[arg(long, env = "AI_CRT_UPDATE_FEED")]
+        feed: String,
+        /// Directory that receives the verified release asset.
+        #[arg(long, default_value = ".")]
+        output: PathBuf,
         #[arg(long)]
         json: bool,
     },
@@ -327,6 +338,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Update { action } => match action {
             UpdateAction::Check { feed, json } => update_check(&feed, json),
+            UpdateAction::Download { feed, output, json } => update_download(&feed, &output, json),
         },
     }
 }
@@ -365,6 +377,54 @@ fn update_check(feed: &str, json: bool) -> anyhow::Result<()> {
         }
     } else {
         println!("status:          up to date");
+    }
+    Ok(())
+}
+
+fn update_download(feed: &str, output: &Path, json: bool) -> anyhow::Result<()> {
+    let current = env!("CARGO_PKG_VERSION");
+    let status = ai_crt_update::check(feed, current)?;
+    if !status.update_available {
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "update_available": false,
+                    "current_version": current,
+                    "latest_version": status.latest_version,
+                }))?
+            );
+        } else {
+            println!("already up to date ({current})");
+        }
+        return Ok(());
+    }
+    let (platform, arch) = ai_crt_update::target_platform();
+    let asset = status
+        .matching_asset(platform, arch)
+        .ok_or_else(|| anyhow::anyhow!("no release asset for {platform}/{arch}"))?;
+    let downloaded = ai_crt_update::download_asset(asset, output)?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "update_available": true,
+                "current_version": current,
+                "latest_version": status.latest_version,
+                "asset": downloaded.asset.name,
+                "path": downloaded.path.display().to_string(),
+                "sha256": downloaded.sha256,
+                "size": downloaded.size,
+            }))?
+        );
+    } else {
+        println!(
+            "downloaded {} ({} bytes, sha256 {}) to {}",
+            downloaded.asset.name,
+            downloaded.size,
+            downloaded.sha256,
+            downloaded.path.display()
+        );
     }
     Ok(())
 }
