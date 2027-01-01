@@ -39,7 +39,7 @@ International standards applied to every artifact:
   and emoji), and timezone-independent UTC timestamps in manifests.
 - **Integrity** — SHA-256 checksums (`SHA256SUMS`), SPDX SBOM, optional cosign
   signatures, reproducible version/arch metadata and an auto-update feed.
-- **Portability** — static musl Linux binaries (no glibc floor), universal
+- **Portability** — Linux binaries built in Debian 11 (glibc 2.31 baseline, run on Debian 11+, Ubuntu 20.04+, bclinux 21.10 and RHEL 9+), universal
   macOS binaries, ABI-independent Android shell, standard OCI images and
   Kubernetes/Helm packaging.
 

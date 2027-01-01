@@ -34,7 +34,7 @@ convention is consumed by `latest.json` (`tools/release-manifest.mjs`).
 | Linux | x86_64 | `ai-crt-v0.2.0-linux-x86_64.tar.gz` | `ai-crt`, `ironrdp-agent`, `web/`, `systemd/`, `desktop/`, `icons/`, `README.md`, `LICENSE` |
 | Linux | x86_64 | `ai-crt-v0.2.0-linux-x86_64.deb` | same files installed to `/usr/local/bin`, `/usr/share/ai-crt/web`, `/lib/systemd/system/ai-crt.service`, `/etc/ai-crt/ai-crt.env`, desktop entry + icons |
 | Linux | x86_64 | `ai-crt-v0.2.0-linux-x86_64.rpm` | same layout for RHEL/openEuler/Rocky/bclinux |
-| Linux | aarch64 | `ai-crt-v0.2.0-linux-aarch64.tar.gz` | static musl bundle for ARM64 servers |
+| Linux | aarch64 | `ai-crt-v0.2.0-linux-aarch64.tar.gz` | glibc 2.31 (Debian 11) bundle for ARM64 servers, includes `ironrdp-agent` |
 | Linux | aarch64 | `ai-crt-v0.2.0-linux-aarch64.deb` | Debian/Ubuntu arm64 package |
 | Linux | aarch64 | `ai-crt-v0.2.0-linux-aarch64.rpm` | RPM aarch64 package |
 | Windows | x86_64 | `ai-crt-v0.2.0-windows-x86_64.zip` | `ai-crt.exe`, `ironrdp-agent.exe`, `web/`, `ai-crt-desktop.cmd`, `ai-crt-serve.cmd`, `README.md`, `LICENSE` |

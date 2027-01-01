@@ -61,20 +61,32 @@ jobs:
       matrix:
         include:
           - runner: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
+            target: x86_64-unknown-linux-gnu
             platform: linux-x86_64
             arch: x86_64
           - runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
+            target: aarch64-unknown-linux-gnu
             platform: linux-aarch64
             arch: aarch64
     runs-on: ${{ matrix.runner }}
+    # Build inside Debian 11 "bullseye" (glibc 2.31) on each native runner so
+    # the binaries run on Debian 11+, Ubuntu 20.04+, bclinux 21.10 and RHEL 9+
+    # instead of requiring the Ubuntu 24.04 runner's glibc 2.39. The RDP engine
+    # (ironrdp-rdpdr-native) uses nix::fcntl::renameat2, which is unavailable
+    # on musl targets, so both binaries are glibc-linked.
+    container: debian:bullseye
     steps:
       - uses: actions/checkout@v4
-      - name: Install musl and packaging tools
+      - name: Point apt at the Debian archive (bullseye is EOL)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools rpm >/dev/null
+          rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true
+          printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list
+          echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive
+      - name: Install build toolchain and packaging tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            gcc libc6-dev make perl curl ca-certificates tar gzip xz-utils file rpm dpkg-dev >/dev/null
       - uses: actions/download-artifact@v4
         with:
           name: web-dist
@@ -82,17 +94,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.101.0
-          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
-      - name: Build static ai-crt and RDP agent
+      - name: Build ai-crt and RDP agent
         shell: bash
         run: |
           set -euo pipefail
           target="${{ matrix.target }}"
-          export "CC_$(echo "$target" | tr '-' '_')=musl-gcc"
-          export "CARGO_TARGET_$(echo "$target" | tr '[:lower:]' '[:upper:]' | tr '-' '_')_LINKER=musl-gcc"
           cargo build --locked --release -p ai-crt --target "$target"
           cargo install ironrdp-agent --version "$RDP_AGENT_VERSION" --locked \
             --target "$target" --root target/rdp-agent --target-dir target/rdp-agent-target
