@@ -164,9 +164,14 @@ AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/repor
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops put ./report.csv /srv/report.csv
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops get /srv/report.csv ./report.csv
 
-# SSH tunnels: local TCP forwarding and a dynamic SOCKS5 proxy over one session.
+# SSH tunnels: local TCP forwarding, dynamic SOCKS5 proxy and remote forwarding.
 ai-crt forward --host bastion.example.com --user ops --accept-new \
-  --local 127.0.0.1:18080:10.0.0.5:80 --dynamic 127.0.0.1:1080
+  --local 127.0.0.1:18080:10.0.0.5:80 --dynamic 127.0.0.1:1080 \
+  --remote 127.0.0.1:19060:127.0.0.1:19061
+
+# ProxyJump chains work with sftp, scp and forward (--jump [user@]host[:port],...).
+ai-crt scp --host 127.0.0.1 --user ops --identity key.pem --accept-new \
+  --jump root@jump.example.com:22 put ./file.bin /tmp/file.bin
 
 # RDP: every argument after `rdp` is forwarded to the bundled engine.
 ai-crt rdp doctor

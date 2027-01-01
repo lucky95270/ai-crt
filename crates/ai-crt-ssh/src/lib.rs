@@ -100,6 +100,9 @@ struct ClientHandler {
     expected: Option<String>,
     trust_on_first_use: bool,
     observed: Arc<Mutex<Option<String>>>,
+    /// Local target for server-opened `forwarded-tcpip` channels (remote
+    /// port forwarding, `-R`).
+    forward_local: Option<(String, u16)>,
 }
 
 impl client::Handler for ClientHandler {
@@ -118,6 +121,38 @@ impl client::Handler for ClientHandler {
             None => self.trust_on_first_use,
         };
         Ok(accepted)
+    }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        _connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some((host, port)) = self.forward_local.clone() else {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+        match tokio::net::TcpStream::connect((host.as_str(), port)).await {
+            Ok(mut tcp) => {
+                let _ = tcp.set_nodelay(true);
+                reply.accept().await;
+                tokio::spawn(async move {
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut tcp, &mut stream).await;
+                });
+            }
+            Err(_) => {
+                reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -152,6 +187,29 @@ pub struct SshExecWriter {
 
 impl SshSession {
     pub async fn connect(target: SshTarget) -> Result<Self, SshError> {
+        Self::connect_inner(target, None, None).await
+    }
+
+    /// Connect through an existing SSH session (ProxyJump / jump host): the TCP
+    /// stream to `target` is opened as a `direct-tcpip` channel on `jump`.
+    pub async fn connect_via(target: SshTarget, jump: &SshSession) -> Result<Self, SshError> {
+        Self::connect_inner(target, Some(jump), None).await
+    }
+
+    /// Connect and accept server-opened `forwarded-tcpip` channels for remote
+    /// port forwarding, proxying them to `local_host:local_port` on this host.
+    pub async fn connect_with_forwarding(
+        target: SshTarget,
+        forward_local: (String, u16),
+    ) -> Result<Self, SshError> {
+        Self::connect_inner(target, None, Some(forward_local)).await
+    }
+
+    async fn connect_inner(
+        target: SshTarget,
+        via: Option<&SshSession>,
+        forward_local: Option<(String, u16)>,
+    ) -> Result<Self, SshError> {
         let password = if target.private_key.is_none() {
             if target.password.is_empty() {
                 return Err(SshError::PasswordMissing);
@@ -176,6 +234,7 @@ impl SshSession {
                 .map(normalize_fingerprint),
             trust_on_first_use: target.host_key_policy == HostKeyPolicy::TrustOnFirstUse,
             observed: Arc::clone(&observed),
+            forward_local: forward_local.clone(),
         };
 
         let mut config = client::Config::default();
@@ -184,13 +243,23 @@ impl SshSession {
         config.keepalive_max = 3;
         config.nodelay = true;
 
-        let mut session = client::connect(
-            Arc::new(config),
-            (target.host.as_str(), target.port),
-            handler,
-        )
-        .await
-        .map_err(|error| {
+        let connect_result = match via {
+            Some(jump) => {
+                let stream = jump
+                    .open_direct_tcpip(&target.host, target.port, "127.0.0.1", 0)
+                    .await?;
+                client::connect_stream(Arc::new(config), Box::pin(stream), handler).await
+            }
+            None => {
+                client::connect(
+                    Arc::new(config),
+                    (target.host.as_str(), target.port),
+                    handler,
+                )
+                .await
+            }
+        };
+        let mut session = connect_result.map_err(|error| {
             let actual = observed.lock().ok().and_then(|value| value.clone());
             match (actual, target.expected_fingerprint.as_deref()) {
                 (Some(actual), Some(expected)) if !fingerprints_equal(expected, &actual) => {
@@ -487,6 +556,34 @@ fn fingerprints_equal(expected: &str, actual: &str) -> bool {
 }
 
 impl SshSession {
+    /// Ask the server to listen on `bind_address:bind_port` and forward each
+    /// accepted connection to the local target configured with
+    /// [`SshSession::connect_with_forwarding`]. Returns the port the server
+    /// actually bound (useful when requesting port 0).
+    pub async fn request_remote_forward(
+        &self,
+        bind_address: &str,
+        bind_port: u16,
+    ) -> Result<u32, SshError> {
+        self.handle
+            .tcpip_forward(bind_address, u32::from(bind_port))
+            .await
+            .map_err(SshError::Channel)
+    }
+
+    /// Cancel a remote forward previously requested with
+    /// [`SshSession::request_remote_forward`].
+    pub async fn cancel_remote_forward(
+        &self,
+        bind_address: &str,
+        bind_port: u32,
+    ) -> Result<(), SshError> {
+        self.handle
+            .cancel_tcpip_forward(bind_address, bind_port)
+            .await
+            .map_err(SshError::Channel)
+    }
+
     /// Open an RFC 4254 `direct-tcpip` channel to `host:port` through this
     /// session. Used for local/dynamic (SOCKS5) port forwarding and jump-host
     /// style connections; the returned stream implements `AsyncRead` and

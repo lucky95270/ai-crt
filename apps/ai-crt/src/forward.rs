@@ -23,104 +23,160 @@ pub(crate) enum ForwardRule {
     Dynamic {
         bind: SocketAddr,
     },
+    Remote {
+        bind_address: String,
+        bind_port: u16,
+        local_host: String,
+        local_port: u16,
+    },
 }
 
 pub(crate) async fn run(
     options: RemoteOptions,
     locals: &[String],
     dynamics: &[String],
+    remotes: &[String],
     exit_after: Option<u64>,
 ) -> Result<()> {
-    let mut rules = Vec::new();
+    let mut local_rules = Vec::new();
     for spec in locals {
-        rules.push(parse_local_spec(spec)?);
+        local_rules.push(parse_local_spec(spec)?);
     }
     for spec in dynamics {
-        rules.push(parse_dynamic_spec(spec)?);
+        local_rules.push(parse_dynamic_spec(spec)?);
     }
-    if rules.is_empty() {
-        bail!("nothing to forward: pass --local <[bind_host:]bind_port:target_host:target_port> and/or --dynamic <[bind_host:]port>");
+    let mut remote_rules = Vec::new();
+    for spec in remotes {
+        remote_rules.push(parse_remote_spec(spec)?);
+    }
+    if local_rules.is_empty() && remote_rules.is_empty() {
+        bail!(
+            "nothing to forward: pass --local <[bind_host:]bind_port:target_host:target_port>, --dynamic <[bind_host:]port> and/or --remote <[bind_host:]bind_port:local_host:local_port>"
+        );
     }
 
-    let session = Arc::new(remote::connect(&options).await?);
     let mut tasks = Vec::new();
-    for rule in rules {
-        match rule {
-            ForwardRule::Local {
-                bind,
-                target_host,
-                target_port,
-            } => {
-                let listener = TcpListener::bind(bind)
-                    .await
-                    .with_context(|| format!("failed to bind local forward {bind}"))?;
-                if !options.json {
-                    println!(
-                        "local forward {bind} -> {target_host}:{target_port} via {}:{}",
-                        options.host, options.port
-                    );
-                }
-                let session = Arc::clone(&session);
-                tasks.push(tokio::spawn(async move {
-                    loop {
-                        match listener.accept().await {
-                            Ok((stream, peer)) => {
-                                let session = Arc::clone(&session);
-                                let target_host = target_host.clone();
-                                tokio::spawn(async move {
-                                    if let Err(error) = serve_local(
-                                        stream,
-                                        peer,
-                                        &session,
-                                        &target_host,
-                                        target_port,
-                                    )
-                                    .await
-                                    {
-                                        eprintln!("forward error for {peer}: {error:#}");
-                                    }
-                                });
-                            }
-                            Err(error) => {
-                                eprintln!("forward accept failed on {bind}: {error}");
-                                break;
+    if !local_rules.is_empty() {
+        let session = Arc::new(remote::connect(&options).await?);
+        for rule in local_rules {
+            match rule {
+                ForwardRule::Local {
+                    bind,
+                    target_host,
+                    target_port,
+                } => {
+                    let listener = TcpListener::bind(bind)
+                        .await
+                        .with_context(|| format!("failed to bind local forward {bind}"))?;
+                    if !options.json {
+                        println!(
+                            "local forward {bind} -> {target_host}:{target_port} via {}:{}",
+                            options.host, options.port
+                        );
+                    }
+                    let session = Arc::clone(&session);
+                    tasks.push(tokio::spawn(async move {
+                        loop {
+                            match listener.accept().await {
+                                Ok((stream, peer)) => {
+                                    let session = Arc::clone(&session);
+                                    let target_host = target_host.clone();
+                                    tokio::spawn(async move {
+                                        if let Err(error) = serve_local(
+                                            stream,
+                                            peer,
+                                            &session,
+                                            &target_host,
+                                            target_port,
+                                        )
+                                        .await
+                                        {
+                                            eprintln!("forward error for {peer}: {error:#}");
+                                        }
+                                    });
+                                }
+                                Err(error) => {
+                                    eprintln!("forward accept failed on {bind}: {error}");
+                                    break;
+                                }
                             }
                         }
-                    }
-                }));
-            }
-            ForwardRule::Dynamic { bind } => {
-                let listener = TcpListener::bind(bind)
-                    .await
-                    .with_context(|| format!("failed to bind dynamic SOCKS5 proxy {bind}"))?;
-                if !options.json {
-                    println!(
-                        "dynamic SOCKS5 proxy {bind} via {}:{}",
-                        options.host, options.port
-                    );
+                    }));
                 }
-                let session = Arc::clone(&session);
-                tasks.push(tokio::spawn(async move {
-                    loop {
-                        match listener.accept().await {
-                            Ok((stream, peer)) => {
-                                let session = Arc::clone(&session);
-                                tokio::spawn(async move {
-                                    if let Err(error) = serve_socks5(stream, peer, &session).await {
-                                        eprintln!("socks5 error for {peer}: {error:#}");
-                                    }
-                                });
-                            }
-                            Err(error) => {
-                                eprintln!("socks5 accept failed on {bind}: {error}");
-                                break;
+                ForwardRule::Dynamic { bind } => {
+                    let listener = TcpListener::bind(bind)
+                        .await
+                        .with_context(|| format!("failed to bind dynamic SOCKS5 proxy {bind}"))?;
+                    if !options.json {
+                        println!(
+                            "dynamic SOCKS5 proxy {bind} via {}:{}",
+                            options.host, options.port
+                        );
+                    }
+                    let session = Arc::clone(&session);
+                    tasks.push(tokio::spawn(async move {
+                        loop {
+                            match listener.accept().await {
+                                Ok((stream, peer)) => {
+                                    let session = Arc::clone(&session);
+                                    tokio::spawn(async move {
+                                        if let Err(error) =
+                                            serve_socks5(stream, peer, &session).await
+                                        {
+                                            eprintln!("socks5 error for {peer}: {error:#}");
+                                        }
+                                    });
+                                }
+                                Err(error) => {
+                                    eprintln!("socks5 accept failed on {bind}: {error}");
+                                    break;
+                                }
                             }
                         }
-                    }
-                }));
+                    }));
+                }
+                ForwardRule::Remote { .. } => unreachable!("remote rules are handled below"),
             }
         }
     }
+
+    // Each remote forward uses its own session configured with the local
+    // target that server-opened forwarded-tcpip channels are proxied to.
+    let mut remote_sessions: Vec<remote::ConnectedSsh> = Vec::new();
+    for rule in remote_rules {
+        let ForwardRule::Remote {
+            bind_address,
+            bind_port,
+            local_host,
+            local_port,
+        } = rule
+        else {
+            unreachable!();
+        };
+        let session =
+            remote::connect_with_forward(&options, (local_host.clone(), local_port)).await?;
+        let bound = session
+            .request_remote_forward(&bind_address, bind_port)
+            .await
+            .map_err(|error| {
+                anyhow::anyhow!("server refused remote forward {bind_address}:{bind_port}: {error}")
+            })?;
+        // Some servers (for example OpenSSH 8.8) reply with port 0 for a
+        // fixed-port request; the requested port is the effective one then.
+        let effective_port = if bound == 0 {
+            u32::from(bind_port)
+        } else {
+            bound
+        };
+        if !options.json {
+            println!(
+                "remote forward {}:{} -> {}:{} via {}:{}",
+                bind_address, effective_port, local_host, local_port, options.host, options.port
+            );
+        }
+        remote_sessions.push(session);
+    }
+
     if options.json {
         println!(
             "{}",
@@ -128,6 +184,7 @@ pub(crate) async fn run(
                 "forwarding": true,
                 "host": options.host,
                 "port": options.port,
+                "remote_forwards": remote_sessions.len(),
             })
         );
     }
@@ -144,6 +201,9 @@ pub(crate) async fn run(
     for task in tasks {
         task.abort();
     }
+    // Dropping the sessions closes the SSH connections and releases the
+    // server-side listening ports of remote forwards.
+    drop(remote_sessions);
     Ok(())
 }
 
@@ -317,6 +377,25 @@ pub(crate) fn parse_local_spec(spec: &str) -> Result<ForwardRule> {
     }
 }
 
+pub(crate) fn parse_remote_spec(spec: &str) -> Result<ForwardRule> {
+    let parts = split_spec(spec);
+    match parts.as_slice() {
+        [bind_port, local_host, local_port] => Ok(ForwardRule::Remote {
+            bind_address: "127.0.0.1".to_owned(),
+            bind_port: parse_port(bind_port)?,
+            local_host: parse_host(local_host)?,
+            local_port: parse_port(local_port)?,
+        }),
+        [bind_host, bind_port, local_host, local_port] => Ok(ForwardRule::Remote {
+            bind_address: parse_host(bind_host)?,
+            bind_port: parse_port(bind_port)?,
+            local_host: parse_host(local_host)?,
+            local_port: parse_port(local_port)?,
+        }),
+        _ => bail!("--remote expects [bind_host:]bind_port:local_host:local_port, got {spec:?}"),
+    }
+}
+
 pub(crate) fn parse_dynamic_spec(spec: &str) -> Result<ForwardRule> {
     let parts = split_spec(spec);
     match parts.as_slice() {
@@ -385,5 +464,28 @@ mod tests {
             }
         );
         assert!(parse_dynamic_spec("0").is_err());
+    }
+
+    #[test]
+    fn parses_remote_specs() {
+        assert_eq!(
+            parse_remote_spec("19060:127.0.0.1:19061").unwrap(),
+            ForwardRule::Remote {
+                bind_address: "127.0.0.1".to_owned(),
+                bind_port: 19060,
+                local_host: "127.0.0.1".to_owned(),
+                local_port: 19061,
+            }
+        );
+        assert_eq!(
+            parse_remote_spec("0.0.0.0:2200:localhost:22").unwrap(),
+            ForwardRule::Remote {
+                bind_address: "0.0.0.0".to_owned(),
+                bind_port: 2200,
+                local_host: "localhost".to_owned(),
+                local_port: 22,
+            }
+        );
+        assert!(parse_remote_spec("19060").is_err());
     }
 }

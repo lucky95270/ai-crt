@@ -136,6 +136,10 @@ enum Command {
         /// Dynamic SOCKS5 proxy bind address: [bind_host:]port
         #[arg(long = "dynamic", value_name = "SPEC")]
         dynamics: Vec<String>,
+        /// Remote forward rule (server listens, traffic reaches this machine):
+        /// [bind_host:]bind_port:local_host:local_port
+        #[arg(long = "remote", value_name = "SPEC")]
+        remotes: Vec<String>,
         /// Stop forwarding after this many seconds (default: run until Ctrl+C).
         #[arg(long)]
         exit_after: Option<u64>,
@@ -250,6 +254,9 @@ struct RemoteArgs {
     fingerprint: Option<String>,
     #[arg(long)]
     accept_new: bool,
+    /// Jump host chain (ProxyJump): [user@]host[:port][,[user@]host[:port]...]
+    #[arg(long)]
+    jump: Option<String>,
     #[arg(
         long,
         env = "AI_CRT_KNOWN_HOSTS",
@@ -273,6 +280,7 @@ impl RemoteArgs {
             accept_new: self.accept_new,
             known_hosts: self.known_hosts,
             json: self.json,
+            jump: self.jump,
         }
     }
 }
@@ -441,10 +449,11 @@ async fn main() -> anyhow::Result<()> {
             options,
             locals,
             dynamics,
+            remotes,
             exit_after,
         } => {
             let options = options.into_options();
-            forward::run(options, &locals, &dynamics, exit_after).await
+            forward::run(options, &locals, &dynamics, &remotes, exit_after).await
         }
         Command::Scp { options, action } => {
             let options = options.into_options();
