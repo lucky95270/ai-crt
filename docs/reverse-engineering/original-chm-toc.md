@@ -1,0 +1,765 @@
+# 原程序 CHM 帮助目录（功能逻辑全景）
+
+来源：`原始便捷包/...zip` 中的 `SecureCRT.chm`（510 个主题）与 `SecureFX.chm`（171 个主题），
+在分析目录内用 `hh.exe -decompile` 解包后解析 `.hhc` 目录树得到。以下为原程序的功能/对话框/逻辑主题全量清单（仅分析记录，不随产品分发）。
+
+## SecureCRT（510 个主题，目录项 595）
+
+- Introduction
+  - Welcome
+  - New in SecureCRT 9.6
+  - What is SecureCRT?
+  - System Requirements
+  - License Agreement
+  - Product Announcements
+  - Copyright and Trademark Notices
+  - Technical Support
+    - Reporting Problems
+    - Feature Requests and Questions
+    - Support FAQ
+- Getting Started
+  - Establishing a Connection
+    - Connection Overview
+    - Session Manager
+    - The Default Session
+    - Active Sessions Manager
+    - Command Manager
+    - Connecting with the Quick Connect Dialog
+    - Connecting with the Connect Dialog
+    - Connecting with the TAPI Dialer
+  - Automating the Connection Process
+    - Starting a Session Automatically
+    - Reconnecting Automatically
+  - Running SecureFX from SecureCRT
+- Menus
+  - Menus
+  - System Menu
+  - File Menu
+  - Edit Menu
+  - View Menu
+  - Options Menu
+  - Transfer Menu
+  - Script Menu
+  - Tools Menu
+  - Window Menu
+  - Help Menu
+- Dialogs
+  - Connect Dialog
+  - Quick Connect Dialog
+  - Global Options Dialog
+    - Global Options Dialog
+    - General
+    - General/Configuration Paths
+    - General/Auto Session
+    - General/Credentials
+    - Terminal
+    - Terminal/Appearance
+    - Terminal/Appearance/ANSI Color
+    - Terminal/Appearance/Status Bar
+    - Terminal/Appearance/Advanced
+    - Terminal/Tabs/Tiling
+    - Terminal/Printing
+    - Terminal/Web Browser
+    - Terminal/TFTP Server
+    - Terminal/Advanced
+    - File Transfer
+    - File Transfer/Options
+    - File Transfer/Options/Advanced
+    - File Transfer/View
+    - File Transfer/FTP
+    - File Transfer/FTP/TLS
+    - File Transfer/HTTP/TLS
+    - File Transfer/Sound
+    - File Transfer/File Types
+    - File Transfer/Filters
+    - Firewall
+    - SSH2
+    - SSH2/Agent Keys
+    - SSH Host Keys
+  - Session Options Dialog
+    - Session Options Dialog
+    - Connection
+      - Connection
+      - Connection/Logon Actions
+      - Connection/SSH1
+      - Connection/SSH1/Advanced
+      - Connection/SSH2
+      - Connection/SSH2/SFTP Session
+      - Connection/SSH2/Advanced
+      - Connection/SSH2/Host Key
+      - Connection/Telnet
+      - Connection/Telnet/TLS
+      - Connection/RDP
+      - Connection/RDP/Advanced
+      - Connection/RLogin
+      - Connection/Serial
+      - Connection/Local Shell
+      - Connection/TAPI
+      - Connection/TAPI/Advanced
+      - Connection/Raw
+      - Connection/FTP
+      - Connection/FTP/TLS Options
+      - Connection/HTTP
+      - Connection/HTTP/TLS Options
+      - Connection/Port Forwarding
+      - Connection/Port Forwarding/Remote/X11
+    - Terminal
+      - Terminal
+      - Terminal/Emulation
+      - Terminal/Emulation/Modes
+      - Terminal/Emulation/Emacs
+      - Terminal/Emulation/Mapped Keys
+      - Terminal/Emulation/Advanced
+      - Terminal/Appearance
+      - Terminal/Appearance/Window
+      - Terminal/Keyword Highlighting
+      - Terminal/Keyword Highlighting/Advanced
+      - Terminal/Log File
+      - Terminal/Printing
+      - Terminal/X/Y/Zmodem
+    - File Transfer
+      - File Transfer
+      - File Transfer/FTP/SFTP
+      - File Transfer/Advanced
+  - Button Manager Dialog
+  - Button Bar Manager Dialog
+  - Command Properties Dialog
+  - Credentials Properties Dialog
+  - Customize Dialog
+  - Direct Pass-Through Printing Settings Dialog
+  - Firewall Properties Dialog
+  - GSSAPI Properties Dialog
+  - Keymap Editor Dialog
+  - Keyword List Properties Dialog
+  - Local Port Forwarding Properties Dialog
+  - Map Button Dialog
+  - Map Selected Key Dialog
+  - Manage Saved Credentials Dialog
+  - Public-Key Assistant Dialog
+  - Public Key Properties Dialog
+  - Remote Port Forwarding Properties Dialog
+  - Select Files to Send... Dialogs
+  - Specify Filename to Receive... Dialogs
+  - Upload Public Key Dialog
+- Using the Software
+  - Getting to Know the Window
+    - The System Menu
+    - The Toolbar
+    - Session Tabs
+    - The Connect Bar
+    - The Button Bar
+    - The Status Bar
+  - Working with the Window
+    - Arranging Entries in the Connect Dialog
+    - Clearing the Terminal Screen
+    - Copying and Pasting
+    - Customizing the User Interface
+    - Keyboard Accelerators
+    - Opening a New Session Window
+    - Switching Between Multiple Sessions
+    - Using Full Screen Mode
+    - Using the Command Window
+    - Using Trace Options
+    - Working with the Scrollback Buffer
+    - Zooming a Session
+  - Customizing Session Behavior
+    - Changing Scroll Bar Options
+    - Closing/Clearing the Window on Disconnect
+    - Putting the Window Always on Top
+    - Specifying the Initial Window Position
+    - Using an Audio Bell or a Visual Bell
+    - Using the Anti-Idle Feature
+  - Logging a Session
+    - Logging a Session
+    - Changing Log Options
+  - Command-Line Options
+    - Overview of Command-Line Options
+    - Table of Standard Command-Line Options
+    - Table of Protocol-Specific Command-Line Options
+    - SFTP Command-Line Options
+  - Setting Web Browser Associations
+    - Designating the Default Web Browser
+    - Designating the Default Search Engine
+  - Transferring Files with Xmodem
+    - Overview of Xmodem
+    - Changing the Default File Transfer Directories
+    - Downloading a File with Xmodem
+    - Uploading a File with Xmodem
+  - Transferring Files with Zmodem
+    - Overview of Zmodem
+    - Changing the Default File Transfer Directories
+    - Downloading a File with Zmodem
+    - Uploading a File with Zmodem
+    - Disabling Zmodem
+  - Passphrase Protecting Data
+  - Administrative Template
+  - FIPS Mode
+- Creating and Editing Sessions
+  - Sessions Overview
+  - Creating a Session
+    - Creating a New Session with Quick Connect
+    - Creating a New Session with Connect
+  - Choosing a Connection Protocol
+    - Overview of Connection Protocols
+    - Telnet Connection Settings
+    - Rlogin Connection Settings
+    - Serial Connection Settings
+    - TAPI Dialer Settings
+    - SSH1 Connection Settings
+    - SSH2 Connection Settings
+    - Raw Connection Settings
+  - Changing Session Options
+  - Changing the Default Session Options
+  - Saving Option Settings
+- Secure Connections
+  - Security Considerations
+  - Port Forwarding with SSH
+  - Configuring Port-Forwarding Filters
+  - Public-Key Authentication for SSH1
+  - Public-Key Authentication for SSH2
+    - Public-Key Authentication for SSH2
+    - Configure OpenSSH to Recognize Public-Key File
+    - Configure SSH Communications to Recognize Public-Key File
+    - Configuring VShell to Recognize Public-Key File
+  - Changing the Passphrase for a Private Key
+  - Key Terminology
+  - Managing Host Keys
+  - Using X.509 Certificates
+  - Using the Agent
+- Terminal Emulation Settings
+  - Changing the Terminal Emulation Type
+  - Changing Terminal Emulation Modes
+    - Terminal Emulation Modes
+    - Cursor Key Mode
+    - Line Wrap Mode
+    - New Line Mode
+    - Application and Numeric Keypad Modes
+    - Enabling/Disabling Mode Switching Sequences
+  - Enabling Emacs Compatibility
+  - ANSI Color Settings
+  - Advanced Terminal Settings
+    - Overview of Advanced Terminal Settings
+    - Enabling the Answerback Message
+    - Modifying the Terminal Type String
+    - Modifying How the Tab Character is Displayed
+    - Enabling Local Echo
+    - Stripping the 8th Bit
+  - Escape Sequences
+    - Xterm Escape Sequences
+  - Creating a Personal Font Map
+- Printing
+  - Printing Functions
+    - Printing a Selection
+    - Printing the Terminal Screen
+    - Auto Print
+  - Customizing Basic Print Settings
+    - Customizing Print Settings for a Specific Session
+    - Changing the Printer Font
+    - Changing the Print Margins
+    - Setting up the Printer
+- Customizing the Terminal Screen
+  - Changing the Terminal Font
+  - Changing the Properties of the Text Cursor
+    - Changing the Style of the Cursor
+    - Changing the Color of the Cursor
+    - Turning Off the Cursor Blink
+    - Trackable Insertion Caret
+  - Changing Foreground and Background Colors
+    - Overview of Color Schemes
+    - Choosing a Color Scheme
+    - Creating or Modifying a Color Scheme
+  - Changing the Size of the Terminal Screen
+    - Setting the Number of Rows and Columns
+    - Session Window Size
+- Configuring the Keyboard
+  - Setting the Keyboard Emulation
+  - Overview of Keymaps
+  - Customizing a Keymap
+  - Modifying the Behavior of Backspace and Delete
+  - Table of Keymap Functions
+  - Default TN3270 Keymappings
+  - ASCII Control Codes
+  - Send String and Function Key Commands
+  - Emulation-Specific Keymappings
+  - Determine Escape Sequence Key Codes
+- Scripting
+  - Creating ActiveX Scripts
+  - Creating Python Scripts
+  - Handling Script Errors
+  - Overview of Script Objects
+  - Determining Escape Sequence Key Codes
+  - SendKeys Keystroke Table
+  - Script Objects Reference
+    - Application Object
+    - Arguments Object
+    - Clipboard Object
+    - CommandWindow Object
+    - Dialog Object
+    - FileTransfer Object
+    - GlobalConfiguratiion Object
+    - Screen Object
+    - Session Object
+    - SessionConfiguration Object
+    - Tab Object
+    - Window Object
+  - Example Scripts
+- Connecting Through a Firewall
+  - Connecting Through a Firewall
+- System Administration Issues
+  - Introduction to System Administration Issues
+  - The Configuration Folder
+  - Caching Passphrases in SSH2
+  - Administrative Template
+  - FIPS Mode
+- Command-Line Utilities
+  - Overview of vcp
+  - Overview of vkeygen
+  - Overview of vpka
+  - Overview of vsftp
+  - Overview of vsh
+  - User and Group Names in the File System (SFTP)
+  - VRALib Object Reference
+    - VRALib Objects Reference
+    - AccessControlEntry Object
+      - AccessControlEntry Object
+      - Flags Property
+      - Mask Property
+      - Name Property
+      - Type Property
+    - Agent Object
+      - Agent Object
+      - AddKey Method
+    - Connection Object
+      - Connection Object
+      - AddChallengeResponse Method
+      - AuthenticationMethods Property
+      - AutoAcceptHostkey Property
+      - Connect Method
+      - CreateExec Method
+      - DebugLevel Property
+      - DebugLogFile Property
+      - Disconnect Method
+      - Exec Method
+      - FileSystemObject Property
+      - FirewallHostname Property
+      - FirewallPassword Property
+      - FirewallPort Property
+      - FirewallType Property
+      - FirewallUsername Property
+      - GetConfigValue Method
+      - HostKeyDatabasePath Property
+      - Hostname Property
+      - Identify Method
+      - IsConnected Property
+      - KexMethods Property
+      - Password Property
+      - Port Property
+      - PortForwards Property
+      - PrivateKeyFile Property
+      - RemoteForwards Property
+      - RemoteFQDN Property
+      - RemoteIdentString Property
+      - RemoteIp Property
+      - RemoteProduct Property
+      - RemoteVersion Property
+      - ServerCipherAlgorithms Property
+      - ServerCompressionAlgorithms Property
+      - ServerHostKeyAlgorithms Property
+      - ServerKexAlgorithms Property
+      - ServerMacAlgorithms Property
+      - SetConfigValue Method
+      - SetPrivateKeyFile Method
+      - Shell Method
+      - StartAllForwards Method
+      - StopAllForwards Method
+      - TryAllAgentKeys Property
+      - Username Property
+    - FileInformation Object
+      - FileInformation Object
+      - AccessTimePresent Property
+      - Acl Property
+      - AclPresent Property
+      - AllocationSize Property
+      - AllocationSize64 Property
+      - AllocationSizePresent Property
+      - AppendOnly Property
+      - AppendOnlyPresent Property
+      - Archive Property
+      - ArchivePresent Property
+      - CaseInsensitive Property
+      - CaseInsensitivePresent Property
+      - ChangeTime Property
+      - ChangeTimePresent Property
+      - Compressed Property
+      - CompressedPresent Property
+      - CreateTime Property
+      - CreateTimePresent Property
+      - Encrypted Property
+      - EncryptedPresent Property
+      - Gid Property
+      - Group Property
+      - Hidden Property
+      - HiddenPresent Property
+      - Immutable Property
+      - ImmutablePresent Property
+      - LinkCount Property
+      - LinkCountPresent Property
+      - MimeType Property
+      - MimeTypePresent Property
+      - ModifyTime Property
+      - ModifyTimePresent Property
+      - Owner Property
+      - OwnerGroupPresent Property
+      - PermissionPresent Property
+      - Permissions Property
+      - Readonly Property
+      - ReadonlyPresent Property
+      - Size Property
+      - Size64 Property
+      - SizePresent Property
+      - Sparse Property
+      - SparsePresent Property
+      - Sync Property
+      - SyncPresent Property
+      - System Property
+      - SystemPresent Property
+      - TextHintPresent Property
+      - Type Property
+      - Uid Property
+      - UidGidPresent Property
+    - FileTransfer Object
+      - FileTransfer Object
+      - AutoDeleteSourceFiles Property
+      - DestinationFileSystemObject Property
+      - DestinationPath Property
+      - Execute Method
+      - OverWrite Property
+      - PreservePermissions Property
+      - PreserveTimestamps Property
+      - SourceFileSystemObject Property
+      - SourcePath Property
+    - GlobalConfig Object
+      - GlobalConfig Object
+      - CommonHostKeyDatabase Property
+      - HostKeyDatabase Property
+    - IAccessControlList Object
+      - IAccessControlList Object
+      - Count Property
+      - Item Property
+      - Remove Method
+    - IBinaryStream Object
+      - IBinaryStream Object
+      - Close Method
+      - LastReadTimedOut Property
+      - Position Property
+      - Position64 Property
+      - Read Method
+      - ReadAll Method
+      - ReadTimeOut Property
+      - Skip Method
+      - Write Method
+    - IDriveObject Object
+      - IDriveObject Object
+      - AvailableSpace Property
+      - DriveLetter Property
+      - DriveType_Property
+      - IFileSystem_Property
+      - FreeSpace Property
+      - IsReady_Property
+      - Path Property
+      - RootFolder_Property
+      - SerialNumber Property
+      - TotalSize_Property
+      - UniqueVolumeName Property
+      - VolumeName Property
+    - IFileCollection Object
+      - IFileCollection Object
+      - Count Property
+      - Item Property
+    - IFileObject Object
+      - IFileObject Object
+      - DateCreated Property
+      - DateLastAccessed Property
+      - DateLastModified Property
+      - Name Property
+      - OpenAsBinaryStream Method
+      - OpenAsTextStream Method
+      - ParentFolder Property
+      - Path Property
+      - SetStat Method
+      - Size Property
+      - Size64 Property
+      - Stat Method
+    - IFileSystemObject Object
+      - IFileSystemObject Object
+      - CopyFile Method
+      - CopyFolder Method
+      - CreateBinaryFile Method
+      - CreateFolder Method
+      - CreateTextFile Method
+      - DeleteFile Method
+      - DeleteFolder Method
+      - Drives Property
+      - FileExists Method
+      - FolderExists Method
+      - Get Method
+      - GetDrive Method
+      - GetFile Method
+      - GetFolder Method
+      - GetTempFolder Method
+      - HashFile Method
+      - LStat Method
+      - MoveFile Method
+      - MoveFolder Method
+      - OpenBinaryFile Method
+      - OpenTextFile Method
+      - Put Method
+      - SetStat Method
+      - Stat Method
+    - IFolderCollection Object
+      - IFolderCollection Object
+      - Count Property
+      - Item Property
+    - IFolderObject Object
+      - IFolderObject Object
+      - Attributes Property
+      - DateCreated Property
+      - DateLastAccessed Property
+      - DateLastModified Property
+      - Files Property
+      - Name Property
+      - ParentFolder Property
+      - Path Property
+      - Rescan Method
+      - SetStat Method
+      - Size Property
+      - Size64 Property
+      - Stat Method
+      - SubFolders Property
+    - IPortForwardCollection Object
+      - IPortForwardCollection Object
+      - Count Property
+      - Item Property
+      - Remove Method
+    - IRemoteExecute Object
+      - IRemoteExecute Object
+      - Begin Method
+      - BinaryMode Property
+      - BinIn Property
+      - BinOut Property
+      - Columns Property
+      - Command Property
+      - ExitCode Property
+      - ForwardAgent Property
+      - Rows Property
+      - SetEnvironment Method
+      - Status Property
+      - StdErr Property
+      - StdIn Property
+      - StdOut Property
+      - Subsystem Property
+      - TerminalType Property
+      - UsePty Property
+      - Wait Method
+    - ITextStream Object
+      - ITextStream Object
+      - ITextStream AtEndOfStream Property
+      - Close Method
+      - Column Property
+      - LastReadTimedOut Property
+      - Line Property
+      - Read Method
+      - ReadAll Method
+      - ReadLine Method
+      - ReadTimeOut Property
+      - ReadUntil Method
+      - Skip Method
+      - SkipLine Method
+      - Write Method
+      - WriteBlankLines Method
+      - WriteLine Method
+    - License Object
+      - License Object
+      - EvaluationDaysLeft Property
+      - IsRegistered Property
+      - LicenseData Property
+      - LicenseFileUsed Property
+      - Location Property
+      - Revision Property
+      - Version Property
+    - PortForwardObject Object
+      - PortForwardObject Object
+      - Arguments Property
+      - BindAddress Property
+      - BoundPort Property
+      - DestinationAddress Property
+      - DynamicForward Property
+      - Name Property
+      - Start Method
+      - Stop Method
+    - ContentEncoding
+    - IoMode
+    - SftpAccessControlEntryType
+
+## SecureFX（171 个主题，目录项 159）
+
+- Introduction
+  - Welcome
+  - New in SecureFX 9.6
+  - What is SecureFX
+  - System Requirements
+  - SecureFX License Agreement
+  - Copyright and Trademarks
+  - Technical Support
+    - Reporting Problems
+    - Feature Requests and Questions
+- Getting Started
+  - Connection Overview
+  - Security Considerations
+  - Session Manager
+  - Command-Line Usage (GUI only)
+  - Command-Line Utility
+  - Running SecureCRT from SecureFX
+- Menus
+  - Menus
+  - System Menu
+  - File Menu
+  - Edit Menu
+  - View Menu
+  - Options Menu
+  - Tools Menu
+  - Window Menu
+  - Help Menu
+- Dialogs
+  - Global Options Dialog
+    - Global Options Dialog
+    - General
+    - General/Configuration Paths
+    - General/Default Session
+    - General/Credentials
+    - Terminal
+    - Terminal/Appearance
+    - Terminal/Appearance/ANSI Color
+    - Terminal/Appearance/Status Bar
+    - Terminal/Appearance/Advanced
+    - Terminal/Tabs/Tiling
+    - Terminal/Printing
+    - Terminal/Web Browser
+    - Terminal/TFTP Server
+    - Terminal/Advanced
+    - File Transfer
+    - File Transfer/Options
+    - File Transfer/Options/Advanced
+    - File Transfer/View
+    - File Transfer/FTP
+    - File Transfer/FTP/TLS
+    - File Transfer/HTTP/TLS
+    - File Transfer/Sound
+    - File Transfer/File Types
+    - File Transfer/Filters
+    - Firewall
+    - SSH2
+    - SSH2/Agent Keys
+    - SSH Host Keys
+  - Session Options Dialog
+    - Session Options Dialog
+    - Connection
+      - Connection
+      - Connection/Logon Actions
+      - Connection/SSH1
+      - Connection/SSH1/Advanced
+      - Connection/SSH2
+      - Connection/SSH2/SFTP Session
+      - Connection/SSH2/Advanced
+      - Connection/SSH2/Host Key
+      - Connection/Telnet
+      - Connection/Telnet/TLS
+      - Connection/RDP
+      - Connection/RDP/Advanced
+      - Connection/RLogin
+      - Connection/Serial
+      - Connection/TAPI
+      - Connection/Local Shell
+      - Connection/TAPI/Advanced
+      - Connection/Raw
+      - Connection/FTP
+      - Connection/FTP/TLS Options
+      - Connection/HTTP
+      - Connection/HTTP/TLS Options
+      - Connection/Port Forwarding
+      - Connection/Port Forwarding/Remote/X11
+    - Terminal
+      - Terminal
+      - Terminal/Emulation
+      - Terminal/Emulation/Modes
+      - Terminal/Emulation/Emacs
+      - Terminal/Emulation/Mapped Keys
+      - Terminal/Emulation/Advanced
+      - Terminal/Appearance
+      - Terminal/Appearance/Window
+      - Terminal/Keyword Highlighting
+      - Terminal/Keyword Highlighting/Advanced
+      - Terminal/Log File
+      - Terminal/Printing
+      - Terminal/X/Y/Zmodem
+    - File Transfer
+      - File Transfer
+      - File Transfer/FTP/SFTP
+      - File Transfer/Advanced
+  - Change Directory Dialog
+  - Connect Dialog
+  - Create Directory Dialog
+  - Credentials Properties Dialog
+  - Customize Dialog
+  - Edit File Type Dialog
+  - Enter SSH Username Dialog
+  - Firewall Properties Dialog
+  - GSSAPI Properties Dialog
+  - Manage Bookmarks Dialog
+  - Manage Saved Credentials Dialog
+  - Manual Download Dialog
+  - Manual Upload Dialog
+  - New Host Key Dialog
+  - Open URL Dialog
+  - Properties Dialog
+  - Public-Key Assistant Dialog
+  - Public Key Properties Dialog
+  - Quick Connect Dialog
+  - Quick Synchronize Dialog
+  - Quote Command Dialog
+  - Synchronize Dialog
+  - Synchronize Session Properties Dialog
+  - Task Properties Dialog
+  - Task Scheduler Dialog
+  - Upload Public Key Dialog
+- Using the Software
+  - Getting to Know the Window
+    - Toolbar
+    - Connect Bar
+    - Status Bar
+    - Local and Remote Windows
+    - Transfer Queue
+    - Log Window
+    - Quick Synchronize Window
+    - System Menu
+  - Passphrase Protecting Sensitive Configuration Data
+  - Remote File Editing
+  - Administrative Template
+  - FIPS Mode
+  - How To...
+    - Arranging Entries in the Connect Dialog
+    - Configure VShell to Recognize Identity File
+    - Copy and Paste
+    - Copy and Paste an Identity.pub File - Windows
+    - Copy and Paste an Identity.pub File - UNIX
+    - Create Desktop Shortcuts
+    - Drag and Drop
+    - Establish a Secure Connection using SSH1
+    - Extend the Most Recently Used List
+    - Manage Host Keys
+    - Navigate a Session
+    - Run Multiple Instances of SecureFX
+    - Set Up Public-Key Authentication
+    - Transfer Files
+    - Use X.509 Certificates
+
