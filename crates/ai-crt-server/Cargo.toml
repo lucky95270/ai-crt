@@ -10,6 +10,7 @@ ai-crt-protocol = { path = "../ai-crt-protocol" }
 ai-crt-ssh = { path = "../ai-crt-ssh" }
 ai-crt-store = { path = "../ai-crt-store" }
 ai-crt-telnet = { path = "../ai-crt-telnet" }
+ai-crt-update = { path = "../ai-crt-update" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 bytes = { workspace = true }

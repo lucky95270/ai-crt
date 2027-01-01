@@ -43,6 +43,9 @@ function Stage-Common([string]$Stage) {
     Copy-Item -Path (Join-Path $root "web\dist\*") -Destination (Join-Path $Stage "web") -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $Stage -Force
     Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination $Stage -Force
+    New-Item -ItemType Directory -Force -Path (Join-Path $Stage "systemd") | Out-Null
+    Copy-Item -Path (Join-Path $root "deploy\systemd\ai-crt.service") -Destination (Join-Path $Stage "systemd") -Force
+    Copy-Item -Path (Join-Path $root "deploy\systemd\ai-crt.env.example") -Destination (Join-Path $Stage "systemd") -Force
 }
 
 function Wsl-Path([string]$Distro, [string]$WindowsPath) {
@@ -158,6 +161,19 @@ if (-not $SkipWsl) {
             throw "Failed to create archive $archive"
         }
         $artifacts += $archive
+
+        # Build .deb and .rpm packages when the tooling is present in the distro.
+        $packageVersion = ($Version -replace '[^0-9A-Za-z.]', '.')
+        $packageCommand = "cd `"$linuxRoot`"; if command -v dpkg-deb >/dev/null 2>&1; then bash packaging/linux/build-deb.sh `"$packageVersion`" `"$($target.Arch)`" `"$linuxStage`" `"$linuxDist`" || exit 1; fi; if command -v rpmbuild >/dev/null 2>&1; then bash packaging/linux/build-rpm.sh `"$packageVersion`" `"$($target.Arch)`" `"$linuxStage`" `"$linuxDist`" || exit 1; fi"
+        & wsl.exe -d $target.Distro -- bash -lc $packageCommand
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to build Linux packages for $($target.Arch)"
+        }
+        $packageArtifacts = Get-ChildItem -LiteralPath $dist -File |
+            Where-Object { $_.Name -match "^ai-crt_.*_linux_$($target.Arch)\.(deb|rpm)$" }
+        foreach ($package in $packageArtifacts) {
+            $artifacts += $package.FullName
+        }
     }
 }
 
@@ -254,6 +270,9 @@ if (-not $SkipAndroid) {
             [int]$versionMatch.Groups[3].Value
         } else {
             1
+        }
+        if ($androidVersionCode -lt 1) {
+            $androidVersionCode = 1
         }
         try {
             & $gradleExe -p (Join-Path $root "mobile\android") assembleDebug `
@@ -406,6 +425,18 @@ $manifest = [ordered]@{
 }
 $manifestPath = Join-Path $dist "release-manifest.json"
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6), $utf8NoBom)
+
+# Auto-update feed (latest.json) consumed by `ai-crt update check`, the gateway
+# /api/v1/update endpoint and the web update banner.
+$nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+if ($nodeExe) {
+    & $nodeExe (Join-Path $root "tools\release-manifest.mjs") $dist --version $Version --tag "v$Version" --repo "lucky95270/ai-crt"
+    if ($LASTEXITCODE -ne 0) {
+        throw "release-manifest.mjs failed"
+    }
+} else {
+    Write-Warning "node was not found; latest.json update feed was not generated"
+}
 
 Get-ChildItem -LiteralPath $dist -File |
     Where-Object Name -ne "SHA256SUMS" |

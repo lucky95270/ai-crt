@@ -1,0 +1,29 @@
+# syntax=docker/dockerfile:1.7
+# Runtime-only image assembled from prebuilt artifacts.
+#
+# The release workflow builds the binary natively per architecture (no
+# emulated cargo/npm) and passes a context containing:
+#   bin/amd64/ai-crt, bin/arm64/ai-crt, web/...
+# buildx sets TARGETARCH to amd64 or arm64 for each platform of the manifest.
+
+FROM debian:bookworm-slim AS runtime
+ARG TARGETARCH
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin ai-crt \
+    && install -d -o 10001 -g 10001 /app/web /data
+COPY --chmod=0755 bin/${TARGETARCH}/ai-crt /usr/local/bin/ai-crt
+COPY --chown=10001:10001 web/ /app/web/
+
+ENV AI_CRT_WEB_ROOT=/app/web \
+    AI_CRT_PROFILE_STORE=/data/profiles.json \
+    AI_CRT_KNOWN_HOSTS=/data/known_hosts.json \
+    RUST_LOG=ai_crt_server=info
+USER 10001:10001
+EXPOSE 8787
+HEALTHCHECK --interval=20s --timeout=4s --start-period=10s --retries=3 \
+    CMD curl --fail --silent http://127.0.0.1:8787/api/v1/health || exit 1
+
+ENTRYPOINT ["/usr/local/bin/ai-crt"]
+CMD ["serve", "--bind", "0.0.0.0:8787", "--web-root", "/app/web"]

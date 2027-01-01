@@ -1084,6 +1084,27 @@ summary:focus-visible {
   color: var(--red);
 }
 
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  color: #d9f5ee;
+  background: #12312c;
+  border-bottom: 1px solid #1f5b52;
+  font-size: 12px;
+}
+
+.update-banner a {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.update-banner .mini-button {
+  margin-left: auto;
+  color: inherit;
+}
+
 .toast {
   position: fixed;
   z-index: 50;

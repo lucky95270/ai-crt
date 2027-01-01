@@ -15,6 +15,7 @@ ai-crt-protocol = { path = "../../crates/ai-crt-protocol" }
 ai-crt-server = { path = "../../crates/ai-crt-server" }
 ai-crt-ssh = { path = "../../crates/ai-crt-ssh" }
 ai-crt-store = { path = "../../crates/ai-crt-store" }
+ai-crt-update = { path = "../../crates/ai-crt-update" }
 anyhow = { workspace = true }
 clap = { workspace = true }
 russh-sftp = "4.0.0"

@@ -18,7 +18,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.aicrt.app
         PRODUCT_NAME: AI CRT
         INFOPLIST_FILE: AICrt/Info.plist
-        MARKETING_VERSION: "0.1.0"
+        MARKETING_VERSION: "0.2.0"
         CURRENT_PROJECT_VERSION: "1"
         AICRT_GATEWAY_URL: "https://localhost:8787"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

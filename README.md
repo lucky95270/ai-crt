@@ -108,6 +108,9 @@ AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/repor
 # SCP transfers single regular files through the remote scp command.
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops put ./report.csv /srv/report.csv
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops get /srv/report.csv ./report.csv
+
+# Compare the running version with a release update feed (latest.json).
+ai-crt update check --feed https://github.com/lucky95270/ai-crt/releases/latest/download/latest.json
 ```
 
 Use `--identity <private-key-file>` (with `AI_CRT_SSH_KEY_PASSPHRASE` when the
@@ -132,17 +135,63 @@ URLs containing a password are rejected.
 - Enable `metrics.enabled=true` in the Helm chart to add `prometheus.io/*`
   scrape annotations to the pod template.
 
+### Automatic updates
+
+Every release publishes `latest.json` next to the release assets. It lists the
+version, release URL and each artifact with platform, architecture, kind,
+SHA-256 and size:
+
+- `ai-crt update check --feed <url-or-path>` compares the local binary with the
+  feed and prints the matching download asset (`--json` for automation).
+- `ai-crt serve --update-feed <url-or-path>` (or `AI_CRT_UPDATE_FEED`) exposes
+  `GET /api/v1/update`; the web client checks it on startup and shows an
+  update banner with a link to the release notes. Successful checks are cached
+  for ten minutes.
+- The feed is fetched with the platform `curl` command and supports
+  `https://`, `http://`, `file://` and local paths. Private repositories need
+  an authenticated mirror or tokenized URL for the feed.
+
+### GitHub release pipeline
+
+Pushing a `v*` tag (or dispatching the `release` workflow with a tag) builds
+and publishes:
+
+| Target | Artifacts |
+| --- | --- |
+| Web client | `ai-crt_<ver>_web_pwa.tar.gz` (PWA bundle embedded in every binary) |
+| Linux x86_64 / aarch64 | `tar.gz` bundle, `.deb`, `.rpm` (systemd unit included) |
+| Windows x86_64 / aarch64 | `ai-crt_<ver>_windows_<arch>.zip` |
+| macOS | `ai-crt_<ver>_macos_universal.tar.gz` (x86_64 + arm64 via `lipo`) |
+| Android | universal APK (and AAB when release signing is configured) |
+| iOS | unsigned `xcarchive` zip |
+| HarmonyOS | `ai-crt_<ver>_harmony_pwa.tar.gz` (native HAP needs DevEco SDK) |
+| Containers | `ghcr.io/lucky95270/ai-crt:<tag>` and `:latest` (amd64 + arm64 manifest list) |
+| Helm / SBOM | `ai-crt-<ver>.tgz`, `sbom.spdx.json` |
+| Integrity | `SHA256SUMS`, `latest.json`, optional `SHA256SUMS.sig` / `.pem` |
+
+Consistent signing across releases:
+
+- Android: keep the same keystore in the `AI_CRT_ANDROID_KEYSTORE_BASE64`,
+  `AI_CRT_ANDROID_STORE_PASSWORD`, `AI_CRT_ANDROID_KEY_ALIAS` and
+  `AI_CRT_ANDROID_KEY_PASSWORD` repository secrets so every APK/AAB is signed
+  with one key; without them the workflow emits a debug-signed APK.
+- Checksums: optionally set `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` to sign
+  `SHA256SUMS` with the same key for every release.
+- Windows Authenticode, macOS notarization and Apple/HarmonyOS store signing
+  require their vendor certificates and are not configured by default.
+
 ### Local release automation
 
 On Windows with the two configured WSL distributions, the local pipeline runs
-Web/Rust quality gates, builds Windows x64 and Linux x86_64/aarch64 packages,
-builds and exports the Linux amd64 Docker image, packages Helm, runs the
-WebSocket/Telnet/browser smoke suite, and writes `release-manifest.json` plus
+Web/Rust quality gates, builds Windows x64 and Linux x86_64/aarch64 packages
+(including `.deb`/`.rpm` when the tooling is installed), builds and exports the
+Linux amd64 Docker image, packages Helm, runs the WebSocket/Telnet/browser
+smoke suite, and writes `release-manifest.json`, `latest.json` plus
 `SHA256SUMS`. When JDK 17, Gradle 8.9, and Android SDK 35 are detected, it also
 builds the ABI-independent Android debug APK:
 
 ```powershell
-.\tools\build-local.ps1 -Version 0.1.0-local
+.\tools\build-local.ps1 -Version 0.2.0-local
 ```
 
 Available switches are `-SkipQuality`, `-SkipWindows`, `-SkipWsl`,
@@ -179,9 +228,11 @@ apps/ai-crt/               production binary and CLI
 crates/ai-crt-terminal/    VT/ANSI screen state machine
 crates/ai-crt-protocol/    versioned wire types
 crates/ai-crt-store/       atomic profiles and persistent known-host store
+crates/ai-crt-update/      release feed client for automatic update checks
 crates/ai-crt-ssh/         SSH2 terminal transport
 crates/ai-crt-telnet/      RFC 854 Telnet transport and option negotiation
 crates/ai-crt-server/      Axum HTTP/WebSocket gateway and demo shell
+packaging/linux/           .deb and .rpm package builders
 web/                       Vue 3 + xterm.js client
 mobile/android/            ABI-independent native WebView shell
 mobile/harmony/            HarmonyOS PWA path and native HAP boundary

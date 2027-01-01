@@ -222,5 +222,11 @@ try {
     new Promise((resolve) => browser.once("exit", resolve)),
     delay(2_000).then(() => browser.kill()),
   ]);
-  await rm(profileDir, { recursive: true, force: true });
+  try {
+    // Chrome may still be flushing its profile directory; retry briefly and
+    // never let cleanup failures fail the smoke test.
+    await rm(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {
+    // Best-effort cleanup.
+  }
 }

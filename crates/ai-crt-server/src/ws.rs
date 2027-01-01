@@ -1173,6 +1173,8 @@ mod tests {
                 .expect("open known-host store"),
             )),
             metrics: std::sync::Arc::new(crate::metrics::Metrics::default()),
+            update_feed: None,
+            update_cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
         };
         assert_eq!(lookup_known_host(&state, "Example.COM", 2222), Ok(None));
         assert_eq!(

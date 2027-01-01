@@ -85,6 +85,7 @@ const gatewayToken = ref("");
 const savedProfiles = ref<SessionProfile[]>([]);
 const knownHosts = ref<KnownHost[]>([]);
 const knownHostsError = ref<string | null>(null);
+const updateStatus = ref<UpdateStatus | null>(null);
 const formError = ref<string | null>(null);
 const quickConnectInput = ref("");
 const activePolicy = ref<"strict" | "trust_on_first_use">("strict");
@@ -156,6 +157,15 @@ interface AndroidDownloadBridge {
   appendChunk(base64: string): boolean;
   finishDownload(): string;
   abortDownload(): void;
+}
+
+interface UpdateStatus {
+  configured: boolean;
+  current_version: string;
+  latest_version?: string;
+  update_available: boolean;
+  release_url?: string;
+  published_at?: string;
 }
 
 interface KnownHost {
@@ -390,6 +400,24 @@ async function apiErrorMessage(response: Response): Promise<string> {
     return body.message || `${response.status} ${response.statusText}`;
   } catch {
     return `${response.status} ${response.statusText}`;
+  }
+}
+
+async function checkForUpdate() {
+  try {
+    const response = await fetch("/api/v1/update", {
+      headers: apiHeaders(),
+    });
+    if (!response.ok) {
+      return;
+    }
+    const body = (await response.json()) as UpdateStatus;
+    if (body.configured && body.update_available) {
+      updateStatus.value = body;
+      showToast(`Update available: ${body.latest_version}`);
+    }
+  } catch {
+    // Update checks are optional; an offline gateway simply skips them.
   }
 }
 
@@ -1406,6 +1434,7 @@ onMounted(async () => {
   }, 20_000);
   await connectDemo();
   void loadProfiles();
+  void checkForUpdate();
 });
 
 onBeforeUnmount(() => {
@@ -1470,6 +1499,30 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+
+    <div v-if="updateStatus?.update_available" class="update-banner" role="status">
+      <Download :size="15" />
+      <span>
+        New version <strong>{{ updateStatus.latest_version }}</strong> is available
+        (current {{ updateStatus.current_version }}).
+      </span>
+      <a
+        v-if="updateStatus.release_url"
+        :href="updateStatus.release_url"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Release notes
+      </a>
+      <button
+        type="button"
+        class="mini-button"
+        aria-label="Dismiss update notice"
+        @click="updateStatus = null"
+      >
+        <X :size="13" />
+      </button>
+    </div>
 
     <div class="workspace">
       <aside class="sessions-panel" :class="{ open: mobileSessionsOpen }">

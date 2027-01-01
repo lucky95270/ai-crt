@@ -49,6 +49,8 @@ enum Command {
         allow_insecure_public: bool,
         #[arg(long)]
         allowed_origin: Vec<String>,
+        #[arg(long, env = "AI_CRT_UPDATE_FEED")]
+        update_feed: Option<String>,
     },
     /// Print build and protocol information.
     Version,
@@ -91,6 +93,23 @@ enum Command {
         options: RemoteArgs,
         #[command(subcommand)]
         action: ScpActionArgs,
+    },
+    /// Check the release update feed for a newer version.
+    Update {
+        #[command(subcommand)]
+        action: UpdateAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum UpdateAction {
+    /// Compare the running version with the latest release feed.
+    Check {
+        /// URL or local path of the latest.json release manifest.
+        #[arg(long, env = "AI_CRT_UPDATE_FEED")]
+        feed: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -226,6 +245,7 @@ async fn main() -> anyhow::Result<()> {
             auth_token,
             allow_insecure_public,
             mut allowed_origin,
+            update_feed,
         } => {
             if allowed_origin.is_empty() {
                 allowed_origin = vec![
@@ -241,6 +261,7 @@ async fn main() -> anyhow::Result<()> {
                 allowed_origins: allowed_origin,
                 profile_store_path: profile_store,
                 known_hosts_path: known_hosts,
+                update_feed,
             })
             .await
         }
@@ -304,7 +325,48 @@ async fn main() -> anyhow::Result<()> {
             };
             scp::run(options, action).await
         }
+        Command::Update { action } => match action {
+            UpdateAction::Check { feed, json } => update_check(&feed, json),
+        },
     }
+}
+
+fn update_check(feed: &str, json: bool) -> anyhow::Result<()> {
+    let current = env!("CARGO_PKG_VERSION");
+    let status = ai_crt_update::check(feed, current)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&status)?);
+        return Ok(());
+    }
+    let (platform, arch) = ai_crt_update::target_platform();
+    println!("current version: {current}");
+    match status.latest_version.as_deref() {
+        Some(latest) => println!("latest version:  {latest}"),
+        None => println!("latest version:  unknown"),
+    }
+    if status.update_available {
+        println!(
+            "status:          update available ({current} -> {})",
+            status.latest_version.as_deref().unwrap_or("?")
+        );
+        if let Some(url) = status.release_url.as_deref() {
+            println!("release:         {url}");
+        }
+        if let Some(asset) = status.assets.iter().find(|asset| {
+            asset.platform.as_deref() == Some(platform) && asset.arch.as_deref() == Some(arch)
+        }) {
+            println!("asset:           {}", asset.name);
+            if let Some(url) = asset.url.as_deref() {
+                println!("download:        {url}");
+            }
+            if let Some(sha256) = asset.sha256.as_deref() {
+                println!("sha256:          {sha256}");
+            }
+        }
+    } else {
+        println!("status:          up to date");
+    }
+    Ok(())
 }
 
 fn decode_hex(input: &str) -> Result<Vec<u8>, String> {
@@ -387,6 +449,22 @@ mod tests {
             Command::Sftp {
                 action: SftpActionArgs::Get { .. },
                 ..
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "ai-crt",
+            "update",
+            "check",
+            "--feed",
+            "https://example.invalid/latest.json",
+            "--json",
+        ])
+        .expect("parse update check");
+        assert!(matches!(
+            cli.command,
+            Command::Update {
+                action: UpdateAction::Check { json: true, .. }
             }
         ));
     }

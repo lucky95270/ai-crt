@@ -72,6 +72,9 @@ networkPolicy:
 
 env:
   RUST_LOG: ai_crt_server=info
+  # Optional release update feed (latest.json) for GET /api/v1/update and the
+  # web update banner. Private repositories need an authenticated mirror URL.
+  # AI_CRT_UPDATE_FEED: https://github.com/lucky95270/ai-crt/releases/latest/download/latest.json
 
 metrics:
   # Adds prometheus.io/* scrape annotations to the pod template. The gateway

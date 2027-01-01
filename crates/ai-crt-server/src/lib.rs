@@ -3,6 +3,7 @@ mod files;
 mod known_hosts;
 mod metrics;
 mod profiles;
+mod update;
 mod ws;
 
 use std::net::SocketAddr;
@@ -35,6 +36,8 @@ pub struct AppState {
     pub(crate) profile_store: Arc<Mutex<ProfileStore>>,
     pub(crate) known_host_store: Arc<Mutex<KnownHostStore>>,
     pub(crate) metrics: Arc<Metrics>,
+    pub(crate) update_feed: Option<Arc<str>>,
+    pub(crate) update_cache: Arc<Mutex<Option<update::CachedUpdate>>>,
 }
 
 #[derive(Clone)]
@@ -46,6 +49,7 @@ pub struct ServerConfig {
     pub allowed_origins: Vec<String>,
     pub profile_store_path: PathBuf,
     pub known_hosts_path: PathBuf,
+    pub update_feed: Option<String>,
 }
 
 impl std::fmt::Debug for ServerConfig {
@@ -62,6 +66,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("allowed_origins", &self.allowed_origins)
             .field("profile_store_path", &self.profile_store_path)
             .field("known_hosts_path", &self.known_hosts_path)
+            .field("update_feed", &self.update_feed)
             .finish()
     }
 }
@@ -103,6 +108,8 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         profile_store: Arc::new(Mutex::new(profile_store)),
         known_host_store: Arc::new(Mutex::new(known_host_store)),
         metrics: Arc::new(Metrics::default()),
+        update_feed: config.update_feed.map(Arc::<str>::from),
+        update_cache: Arc::new(Mutex::new(None)),
     };
 
     let mut router = Router::new()
@@ -128,6 +135,7 @@ pub async fn run(config: ServerConfig) -> Result<()> {
             "/api/v1/known-hosts",
             get(known_hosts::list).delete(known_hosts::remove),
         )
+        .route("/api/v1/update", get(update::get))
         .route("/api/v1/ws/terminal", get(ws::terminal_ws));
 
     if config.web_root.join("index.html").is_file() {
@@ -275,6 +283,7 @@ mod tests {
             allowed_origins: vec!["http://localhost:5173".to_owned()],
             profile_store_path: PathBuf::from("data/profiles.json"),
             known_hosts_path: PathBuf::from("data/known_hosts.json"),
+            update_feed: None,
         };
         let debug = format!("{config:?}");
         assert!(debug.contains("<redacted>"));

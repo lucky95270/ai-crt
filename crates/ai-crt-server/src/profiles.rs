@@ -218,6 +218,8 @@ mod tests {
                 .expect("open known-host store"),
             )),
             metrics: std::sync::Arc::new(crate::metrics::Metrics::default()),
+            update_feed: None,
+            update_cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
         };
         let mut headers = HeaderMap::new();
         assert!(authorize(&headers, &state).is_err());
@@ -247,6 +249,8 @@ mod tests {
                     .expect("open known-host store"),
             )),
             metrics: std::sync::Arc::new(crate::metrics::Metrics::default()),
+            update_feed: None,
+            update_cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
         };
         let profile = SessionProfile::new(
             "生产网关",
