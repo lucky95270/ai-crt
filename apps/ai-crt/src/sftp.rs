@@ -173,7 +173,7 @@ fn print_outcome(outcome: Outcome, json: bool) -> Result<()> {
     Ok(())
 }
 
-async fn list_directory(sftp: &SftpSession, path: &str) -> Result<Vec<FileEntry>> {
+pub(crate) async fn list_directory(sftp: &SftpSession, path: &str) -> Result<Vec<FileEntry>> {
     let directory = sftp
         .read_dir(path)
         .await
@@ -234,7 +234,7 @@ fn file_entry(path: &str, name: &str, metadata: &russh_sftp::client::fs::Metadat
     }
 }
 
-async fn download_file(sftp: &SftpSession, remote: &str, local: &Path) -> Result<u64> {
+pub(crate) async fn download_file(sftp: &SftpSession, remote: &str, local: &Path) -> Result<u64> {
     let metadata = sftp
         .metadata(remote)
         .await
@@ -302,7 +302,7 @@ async fn download_file(sftp: &SftpSession, remote: &str, local: &Path) -> Result
     result
 }
 
-async fn upload_file(sftp: &SftpSession, local: &Path, remote: &str) -> Result<u64> {
+pub(crate) async fn upload_file(sftp: &SftpSession, local: &Path, remote: &str) -> Result<u64> {
     let metadata =
         fs::metadata(local).with_context(|| format!("failed to stat {}", local.display()))?;
     if !metadata.is_file() {

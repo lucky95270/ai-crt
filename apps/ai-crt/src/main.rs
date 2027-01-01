@@ -9,6 +9,7 @@ mod remote;
 mod scp;
 mod sftp;
 mod shell;
+mod sync;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -145,6 +146,21 @@ enum Command {
         /// Stop forwarding after this many seconds (default: run until Ctrl+C).
         #[arg(long)]
         exit_after: Option<u64>,
+    },
+    /// Synchronize a directory tree over SFTP (upload: local -> remote, download: remote -> local).
+    Sync {
+        #[command(flatten)]
+        options: RemoteArgs,
+        /// Direction of synchronization.
+        #[arg(long, value_parser = ["upload", "download"], default_value = "upload")]
+        direction: String,
+        #[arg(long)]
+        local: PathBuf,
+        #[arg(long)]
+        remote: String,
+        /// Remove destination files that do not exist at the source.
+        #[arg(long)]
+        delete: bool,
     },
     /// Run a local command or interactive shell in a pseudo terminal.
     Shell {
@@ -510,6 +526,22 @@ async fn main() -> anyhow::Result<()> {
                 ScpActionArgs::Put { local, remote } => scp::ScpAction::Put { local, remote },
             };
             scp::run(options, action).await
+        }
+        Command::Sync {
+            options,
+            direction,
+            local,
+            remote,
+            delete,
+        } => {
+            let options = options.into_options();
+            let direction = if direction == "download" {
+                sync::SyncDirection::Download
+            } else {
+                sync::SyncDirection::Upload
+            };
+            let json = options.json;
+            sync::run(options, direction, &local, &remote, delete, json).await
         }
         Command::Shell {
             command,

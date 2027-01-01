@@ -38,7 +38,7 @@ milestones for a clean-room Rust rewrite with web/mobile parity.
 | --- | --- | --- |
 | Terminal emulation | VT100/102/220/320/400, ANSI, Linux console, SCO ANSI, Wyse 50/60, TN3270; keymaps; truecolor; Unicode/CJK; scrollback; resize | Core VT/ANSI state machine, 16/256/truecolor, Unicode width, alternate screen, scrollback (`crates/ai-crt-terminal`); emulation presets/keymaps/Wyse/TN3270 pending |
 | Transports | SSH2 (password, public key, keyboard-interactive, certs), Telnet, Serial, Local PTY, RDP, SSH1 gated | SSH2 (password/public key/keyboard-interactive) + Telnet + RDP (`ironrdp-agent`) + local PTY shell (`ai-crt shell`) done; Serial and certificate auth pending; SSH1 excluded by default |
-| File transfer (SecureFX) | SFTP, SCP, FTP/FTPS, HTTP(S), WebDAV, S3; queue, resume, sync, site-to-site, Zmodem | SFTP, SCP and plain FTP (`ai-crt ftp`) done; FTPS, HTTP(S), WebDAV, S3, queue/sync/Zmodem pending |
+| File transfer (SecureFX) | SFTP, SCP, FTP/FTPS, HTTP(S), WebDAV, S3; queue, resume, sync, site-to-site, Zmodem | SFTP, SCP, plain FTP (`ai-crt ftp`) and one-way SFTP directory sync (`ai-crt sync`) done; FTPS, HTTP(S), WebDAV, S3, transfer queue/resume, bidirectional sync and Zmodem pending |
 | CLI tools parity | `vsftp`/`vsh`/`sfxcl`/`vcp` equivalents | `ai-crt sftp`, `ai-crt scp` done; batch/exec/compare tools pending |
 | Sessions | Session manager (tree, folders), saved sessions, import/export, quick connect, tabs/tiles, multi-session send, command window, scratchpad | Saved profiles + known hosts + quick connect + single/multi-tab terminal UI; session tree, command window, scratchpad, tile layout pending |
 | Automation | Script runtime (was VBScript/Python) | Planned: sandboxed Rust/Lua/WASM scripting API; not started |

@@ -168,6 +168,12 @@ AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/repor
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops put ./report.csv /srv/report.csv
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops get /srv/report.csv ./report.csv
 
+# One-way SFTP directory sync (only missing/changed files; --delete removes extras).
+ai-crt sync --host example.com --user ops --accept-new --direction upload \
+  --local ./site --remote /srv/www
+ai-crt sync --host example.com --user ops --direction download \
+  --local ./backup --remote /srv/www
+
 # Local shell in a pseudo terminal (ConPTY on Windows, PTY on Unix).
 ai-crt shell                                  # interactive login shell
 ai-crt shell --command "uname -a" --cols 120 --rows 36
