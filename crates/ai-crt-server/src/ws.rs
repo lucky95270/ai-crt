@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use ai_crt_protocol::{
@@ -18,6 +19,7 @@ use uuid::Uuid;
 
 use crate::demo::handle_demo;
 use crate::files::{send_file_error, FileSession};
+use crate::metrics::{Metrics, SessionGuard, SessionKind};
 use crate::AppState;
 
 const FILE_COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
@@ -113,11 +115,22 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
         return;
     }
 
+    let demo_host = request.host.eq_ignore_ascii_case("demo");
+    let kind = match request.protocol {
+        ConnectionProtocol::Demo => SessionKind::Demo,
+        ConnectionProtocol::Telnet => SessionKind::Telnet,
+        ConnectionProtocol::Ssh if demo_host => SessionKind::Demo,
+        ConnectionProtocol::Ssh => SessionKind::Ssh,
+    };
+    let _session_guard = SessionGuard::start(Arc::clone(&state.metrics), kind);
+
     match request.protocol {
-        ConnectionProtocol::Demo => handle_demo(socket, request).await,
-        ConnectionProtocol::Telnet => handle_telnet(socket, request).await,
-        ConnectionProtocol::Ssh if request.host.eq_ignore_ascii_case("demo") => {
-            handle_demo(socket, request).await;
+        ConnectionProtocol::Demo => handle_demo(socket, request, Arc::clone(&state.metrics)).await,
+        ConnectionProtocol::Telnet => {
+            handle_telnet(socket, request, Arc::clone(&state.metrics)).await
+        }
+        ConnectionProtocol::Ssh if demo_host => {
+            handle_demo(socket, request, Arc::clone(&state.metrics)).await;
         }
         ConnectionProtocol::Ssh => handle_ssh(socket, request, state).await,
     }
@@ -306,6 +319,7 @@ async fn handle_ssh(mut socket: WebSocket, mut request: ConnectRequest, state: A
                         match frame.kind {
                             FrameKind::PtyInput => {
                                 let seq = frame.seq;
+                                state.metrics.add_input_bytes(frame.payload.len());
                                 if let Err(error) = writer.send_data(frame.payload).await {
                                     let _ = send_sink_error(&mut sink, seq, "ssh_write_failed", &error.to_string()).await;
                                     break;
@@ -341,6 +355,7 @@ async fn handle_ssh(mut socket: WebSocket, mut request: ConnectRequest, state: A
                                 break;
                             }
                             FrameKind::FileCommand => {
+                                state.metrics.record_file_operation();
                                 let command: FileCommand = match frame.parse_control() {
                                     Ok(command) => command,
                                     Err(error) => {
@@ -392,6 +407,7 @@ async fn handle_ssh(mut socket: WebSocket, mut request: ConnectRequest, state: A
                                 }
                             }
                             FrameKind::FileProgress => {
+                                state.metrics.add_input_bytes(frame.payload.len());
                                 if let Some(files) = &mut file_session {
                                     match time::timeout(
                                         FILE_CHUNK_TIMEOUT,
@@ -456,6 +472,7 @@ async fn handle_ssh(mut socket: WebSocket, mut request: ConnectRequest, state: A
             event = reader.next_event() => {
                 match event {
                     Some(TerminalEvent::Data(data)) | Some(TerminalEvent::ExtendedData { data, .. }) if !data.is_empty() => {
+                        state.metrics.add_output_bytes(data.len());
                         let frame = Frame::new(FrameKind::PtyOutput, output_seq, Bytes::from(data));
                         if send_sink_frame(&mut sink, &frame).await.is_err() {
                             break;
@@ -530,7 +547,7 @@ async fn handle_ssh(mut socket: WebSocket, mut request: ConnectRequest, state: A
     let _ = sink.send(Message::Close(None)).await;
 }
 
-async fn handle_telnet(mut socket: WebSocket, request: ConnectRequest) {
+async fn handle_telnet(mut socket: WebSocket, request: ConnectRequest, metrics: Arc<Metrics>) {
     if let Err(message) = validate_telnet_request(&request) {
         let _ = send_error(&mut socket, 0, "invalid_connect_request", message).await;
         return;
@@ -609,6 +626,7 @@ async fn handle_telnet(mut socket: WebSocket, request: ConnectRequest) {
                         };
                         match frame.kind {
                             FrameKind::PtyInput => {
+                                metrics.add_input_bytes(frame.payload.len());
                                 if let Err(error) = writer.send_data(frame.payload.as_ref()).await {
                                     let _ = send_sink_error(&mut sink, frame.seq, "telnet_write_failed", &error.to_string()).await;
                                     break;
@@ -676,6 +694,7 @@ async fn handle_telnet(mut socket: WebSocket, request: ConnectRequest) {
             event = reader.next_event() => {
                 match event {
                     Ok(Some(TelnetEvent::Data(data))) if !data.is_empty() => {
+                        metrics.add_output_bytes(data.len());
                         let frame = Frame::new(FrameKind::PtyOutput, output_seq, Bytes::from(data));
                         if send_sink_frame(&mut sink, &frame).await.is_err() {
                             break;
@@ -1153,6 +1172,7 @@ mod tests {
                 )))
                 .expect("open known-host store"),
             )),
+            metrics: std::sync::Arc::new(crate::metrics::Metrics::default()),
         };
         assert_eq!(lookup_known_host(&state, "Example.COM", 2222), Ok(None));
         assert_eq!(

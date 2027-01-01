@@ -145,6 +145,11 @@ pub struct SshWriter {
     channel: ChannelWriteHalf<client::Msg>,
 }
 
+/// Write side of a non-interactive `exec` channel (for example SCP).
+pub struct SshExecWriter {
+    channel: ChannelWriteHalf<client::Msg>,
+}
+
 impl SshSession {
     pub async fn connect(target: SshTarget) -> Result<Self, SshError> {
         let password = if target.private_key.is_none() {
@@ -299,6 +304,29 @@ impl SshSession {
             .map_err(|error| SshError::Sftp(error.to_string()))
     }
 
+    /// Open a session channel running a non-interactive command.
+    pub async fn open_exec(&self, command: &str) -> Result<(SshReader, SshExecWriter), SshError> {
+        let channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(SshError::Channel)?;
+        channel
+            .exec(false, command.as_bytes().to_vec())
+            .await
+            .map_err(SshError::Channel)?;
+        let (read_half, write_half) = channel.split();
+        Ok((
+            SshReader {
+                channel: read_half,
+                handle: Arc::clone(&self.handle),
+            },
+            SshExecWriter {
+                channel: write_half,
+            },
+        ))
+    }
+
     /// Open an SFTP subsystem channel exposed through the low-level session.
     ///
     /// Callers that must bound how much they read (for example directory
@@ -413,6 +441,23 @@ impl SshWriter {
             .window_change(cols.max(1), rows.max(1), 0, 0)
             .await
             .map_err(SshError::Channel)
+    }
+}
+
+impl SshExecWriter {
+    pub async fn send_data(&self, data: impl Into<Bytes>) -> Result<(), SshError> {
+        self.channel
+            .data_bytes(data.into())
+            .await
+            .map_err(SshError::Channel)
+    }
+
+    pub async fn eof(&self) -> Result<(), SshError> {
+        self.channel.eof().await.map_err(SshError::Channel)
+    }
+
+    pub async fn close(&self) -> Result<(), SshError> {
+        self.channel.close().await.map_err(SshError::Channel)
     }
 }
 

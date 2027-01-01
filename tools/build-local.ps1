@@ -68,6 +68,10 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "web build failed"
     }
+    npm test
+    if ($LASTEXITCODE -ne 0) {
+        throw "web tests failed"
+    }
 } finally {
     Pop-Location
 }

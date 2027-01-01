@@ -1,5 +1,7 @@
 mod known_hosts;
 mod profiles;
+mod remote;
+mod scp;
 mod sftp;
 
 use std::net::SocketAddr;
@@ -79,9 +81,16 @@ enum Command {
     /// Run non-interactive SFTP file operations over SSH.
     Sftp {
         #[command(flatten)]
-        options: SftpArgs,
+        options: RemoteArgs,
         #[command(subcommand)]
         action: SftpActionArgs,
+    },
+    /// Transfer single regular files with SCP over SSH.
+    Scp {
+        #[command(flatten)]
+        options: RemoteArgs,
+        #[command(subcommand)]
+        action: ScpActionArgs,
     },
 }
 
@@ -128,7 +137,7 @@ enum KnownHostsAction {
 }
 
 #[derive(Debug, Args)]
-struct SftpArgs {
+struct RemoteArgs {
     #[arg(long)]
     host: String,
     #[arg(long, default_value_t = 22)]
@@ -155,6 +164,23 @@ struct SftpArgs {
     json: bool,
 }
 
+impl RemoteArgs {
+    fn into_options(self) -> remote::RemoteOptions {
+        remote::RemoteOptions {
+            host: self.host,
+            port: self.port,
+            user: self.user,
+            password: self.password,
+            identity: self.identity,
+            passphrase: self.passphrase,
+            fingerprint: self.fingerprint,
+            accept_new: self.accept_new,
+            known_hosts: self.known_hosts,
+            json: self.json,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum SftpActionArgs {
     /// List a remote directory.
@@ -167,6 +193,14 @@ enum SftpActionArgs {
     Rm { path: String },
     /// Rename or move a remote path.
     Mv { from: String, to: String },
+    /// Download a remote file to a local path.
+    Get { remote: String, local: PathBuf },
+    /// Upload a local file to a remote path.
+    Put { local: PathBuf, remote: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum ScpActionArgs {
     /// Download a remote file to a local path.
     Get { remote: String, local: PathBuf },
     /// Upload a local file to a remote path.
@@ -250,18 +284,7 @@ async fn main() -> anyhow::Result<()> {
             }
         },
         Command::Sftp { options, action } => {
-            let options = sftp::SftpOptions {
-                host: options.host,
-                port: options.port,
-                user: options.user,
-                password: options.password,
-                identity: options.identity,
-                passphrase: options.passphrase,
-                fingerprint: options.fingerprint,
-                accept_new: options.accept_new,
-                known_hosts: options.known_hosts,
-                json: options.json,
-            };
+            let options = options.into_options();
             let action = match action {
                 SftpActionArgs::Ls { path } => sftp::SftpAction::Ls { path },
                 SftpActionArgs::Stat { path } => sftp::SftpAction::Stat { path },
@@ -272,6 +295,14 @@ async fn main() -> anyhow::Result<()> {
                 SftpActionArgs::Put { local, remote } => sftp::SftpAction::Put { local, remote },
             };
             sftp::run(options, action).await
+        }
+        Command::Scp { options, action } => {
+            let options = options.into_options();
+            let action = match action {
+                ScpActionArgs::Get { remote, local } => scp::ScpAction::Get { remote, local },
+                ScpActionArgs::Put { local, remote } => scp::ScpAction::Put { local, remote },
+            };
+            scp::run(options, action).await
         }
     }
 }

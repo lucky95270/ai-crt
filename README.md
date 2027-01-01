@@ -104,13 +104,33 @@ ai-crt known-hosts --store data/known_hosts.json forget example.com --port 2222
 AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops --accept-new ls /srv
 AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops put ./app.tar.gz /srv/app.tar.gz
 AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/report.csv ./report.csv
+
+# SCP transfers single regular files through the remote scp command.
+AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops put ./report.csv /srv/report.csv
+AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops get /srv/report.csv ./report.csv
 ```
 
 Use `--identity <private-key-file>` (with `AI_CRT_SSH_KEY_PASSPHRASE` when the
 key is encrypted) for public-key authentication, and `--json` before the
 subcommand for machine-readable output. Uploads write a temporary sibling file
 and rename it into place; downloads write a temporary local file and rename it
-after the size matches.
+after the size matches. When invoking from Git Bash on Windows, set
+`MSYS_NO_PATHCONV=1` so POSIX remote paths such as `/srv/file` are passed
+through unchanged.
+
+In the browser connect dialog, the **Quick connect** field accepts
+`ssh://user@host:port`, `sftp://user@host`, `telnet://host[:port]`,
+`user@host[:port]`, and `host[:port]` (bracketed IPv6 literals supported).
+URLs containing a password are rejected.
+
+### Observability
+
+- `GET /api/v1/health` and `GET /api/v1/readyz` return liveness/readiness JSON.
+- `GET /metrics` serves Prometheus text metrics: build info, started and active
+  sessions by protocol, terminal input/output byte counters, and SFTP file
+  operation counts.
+- Enable `metrics.enabled=true` in the Helm chart to add `prometheus.io/*`
+  scrape annotations to the pod template.
 
 ### Local release automation
 

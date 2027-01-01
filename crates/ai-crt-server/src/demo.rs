@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ai_crt_protocol::{
@@ -8,6 +9,7 @@ use bytes::Bytes;
 use futures_util::SinkExt;
 use uuid::Uuid;
 
+use crate::metrics::Metrics;
 use crate::ws::{send_error, send_frame};
 
 const WELCOME: &[u8] = concat!(
@@ -20,7 +22,11 @@ const WELCOME: &[u8] = concat!(
 
 const PROMPT: &[u8] = b"\x1b[32mai-crt\x1b[0m:\x1b[36mdemo\x1b[0m$ ";
 
-pub(crate) async fn handle_demo(mut socket: WebSocket, request: ConnectRequest) {
+pub(crate) async fn handle_demo(
+    mut socket: WebSocket,
+    request: ConnectRequest,
+    metrics: Arc<Metrics>,
+) {
     let session_id = Uuid::new_v4().to_string();
     let result = ai_crt_protocol::ConnectResult {
         ok: true,
@@ -74,6 +80,7 @@ pub(crate) async fn handle_demo(mut socket: WebSocket, request: ConnectRequest) 
 
         match frame.kind {
             FrameKind::PtyInput => {
+                metrics.add_input_bytes(frame.payload.len());
                 let mut output = Vec::new();
                 let mut should_close = false;
                 for &byte in frame.payload.iter() {
@@ -143,6 +150,7 @@ pub(crate) async fn handle_demo(mut socket: WebSocket, request: ConnectRequest) 
                     }
                 }
                 if !output.is_empty() {
+                    metrics.add_output_bytes(output.len());
                     if send_frame(
                         &mut socket,
                         &Frame::new(FrameKind::PtyOutput, output_seq, Bytes::from(output)),

@@ -1,6 +1,7 @@
 mod demo;
 mod files;
 mod known_hosts;
+mod metrics;
 mod profiles;
 mod ws;
 
@@ -10,16 +11,18 @@ use std::sync::{Arc, Mutex};
 
 use ai_crt_store::{KnownHostStore, ProfileStore};
 use anyhow::{Context, Result};
-use axum::extract::{DefaultBodyLimit, Request};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
+
+use crate::metrics::Metrics;
 
 /// A 2 MiB profile export grows when JSON-encoded into the import envelope,
 /// so the import route needs more room than Axum's 2 MiB default body limit.
@@ -31,6 +34,7 @@ pub struct AppState {
     pub(crate) allowed_origins: Arc<Vec<String>>,
     pub(crate) profile_store: Arc<Mutex<ProfileStore>>,
     pub(crate) known_host_store: Arc<Mutex<KnownHostStore>>,
+    pub(crate) metrics: Arc<Metrics>,
 }
 
 #[derive(Clone)]
@@ -74,7 +78,7 @@ struct InfoResponse {
     name: &'static str,
     version: &'static str,
     protocol_version: u8,
-    capabilities: [&'static str; 9],
+    capabilities: [&'static str; 10],
     platforms: [&'static str; 7],
 }
 
@@ -98,11 +102,14 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         allowed_origins: Arc::new(config.allowed_origins),
         profile_store: Arc::new(Mutex::new(profile_store)),
         known_host_store: Arc::new(Mutex::new(known_host_store)),
+        metrics: Arc::new(Metrics::default()),
     };
 
     let mut router = Router::new()
         .route("/api/v1/health", get(health))
+        .route("/api/v1/readyz", get(readiness))
         .route("/api/v1/info", get(info))
+        .route("/metrics", get(metrics_endpoint))
         .route(
             "/api/v1/profiles",
             get(profiles::list).post(profiles::upsert),
@@ -152,6 +159,29 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
+#[derive(Serialize)]
+struct ReadinessResponse {
+    status: &'static str,
+    service: &'static str,
+}
+
+async fn readiness() -> Json<ReadinessResponse> {
+    Json(ReadinessResponse {
+        status: "ready",
+        service: "ai-crt",
+    })
+}
+
+async fn metrics_endpoint(State(state): State<AppState>) -> impl IntoResponse {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        state.metrics.render(),
+    )
+}
+
 async fn info() -> Json<InfoResponse> {
     Json(InfoResponse {
         name: "ai-crt",
@@ -167,6 +197,7 @@ async fn info() -> Json<InfoResponse> {
             "telnet",
             "profile-store",
             "sftp",
+            "metrics",
         ],
         platforms: [
             "windows",

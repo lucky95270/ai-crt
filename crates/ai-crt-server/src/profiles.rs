@@ -217,6 +217,7 @@ mod tests {
                 )))
                 .expect("open known-host store"),
             )),
+            metrics: std::sync::Arc::new(crate::metrics::Metrics::default()),
         };
         let mut headers = HeaderMap::new();
         assert!(authorize(&headers, &state).is_err());
@@ -245,6 +246,7 @@ mod tests {
                 ai_crt_store::KnownHostStore::open(path.with_extension("known.json"))
                     .expect("open known-host store"),
             )),
+            metrics: std::sync::Arc::new(crate::metrics::Metrics::default()),
         };
         let profile = SessionProfile::new(
             "生产网关",

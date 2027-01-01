@@ -101,6 +101,7 @@ mod tests {
                 )))
                 .expect("open known-host store"),
             )),
+            metrics: std::sync::Arc::new(crate::metrics::Metrics::default()),
         }
     }
 

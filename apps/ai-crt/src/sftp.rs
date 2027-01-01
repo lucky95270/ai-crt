@@ -3,31 +3,18 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use ai_crt_protocol::{FileEntry, FileKind, HostKeyPolicy};
-use ai_crt_ssh::{SshPrivateKey, SshSession, SshTarget};
-use ai_crt_store::KnownHostStore;
+use ai_crt_protocol::{FileEntry, FileKind};
 use anyhow::{anyhow, bail, Context, Result};
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileType, OpenFlags};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
+use crate::remote::{self, RemoteOptions};
+
 const FILE_CHUNK_SIZE: usize = 64 * 1024;
 const MAX_DIRECTORY_ENTRIES: usize = 100_000;
 const MAX_REMOTE_PATH_LEN: usize = 4096;
-
-pub(crate) struct SftpOptions {
-    pub host: String,
-    pub port: u16,
-    pub user: String,
-    pub password: Option<String>,
-    pub identity: Option<PathBuf>,
-    pub passphrase: Option<String>,
-    pub fingerprint: Option<String>,
-    pub accept_new: bool,
-    pub known_hosts: PathBuf,
-    pub json: bool,
-}
 
 pub(crate) enum SftpAction {
     Ls { path: String },
@@ -39,101 +26,8 @@ pub(crate) enum SftpAction {
     Put { local: PathBuf, remote: String },
 }
 
-pub(crate) async fn run(options: SftpOptions, action: SftpAction) -> Result<()> {
-    let mut known_hosts = KnownHostStore::open(&options.known_hosts).with_context(|| {
-        format!(
-            "failed to open known-host store {}",
-            options.known_hosts.display()
-        )
-    })?;
-    let private_key = match &options.identity {
-        Some(path) => {
-            let pem = fs::read_to_string(path)
-                .with_context(|| format!("failed to read private key {}", path.display()))?;
-            if pem.trim().is_empty() {
-                bail!("private key {} is empty", path.display());
-            }
-            Some(SshPrivateKey {
-                pem,
-                passphrase: options.passphrase.clone(),
-            })
-        }
-        None => None,
-    };
-    let password = if private_key.is_some() {
-        String::new()
-    } else {
-        match options.password.clone() {
-            Some(password) if !password.is_empty() => password,
-            _ => bail!(
-                "an SSH password (--password or AI_CRT_SSH_PASSWORD) or --identity is required"
-            ),
-        }
-    };
-
-    let stored_fingerprint = known_hosts
-        .get(&options.host, options.port)
-        .map(|entry| entry.fingerprint.clone());
-    let (policy, expected_fingerprint, remember) = match (
-        options.fingerprint.as_deref(),
-        stored_fingerprint,
-    ) {
-        (Some(requested), Some(stored)) => {
-            if normalize_fingerprint(requested) != stored {
-                bail!(
-                    "the supplied fingerprint does not match the pinned host key for {}:{}",
-                    options.host,
-                    options.port
-                );
-            }
-            (HostKeyPolicy::Strict, Some(stored), false)
-        }
-        (Some(requested), None) => {
-            let requested = requested.trim();
-            if requested.is_empty() {
-                bail!("--fingerprint must not be empty");
-            }
-            (HostKeyPolicy::Strict, Some(requested.to_owned()), true)
-        }
-        (None, Some(stored)) => (HostKeyPolicy::Strict, Some(stored), false),
-        (None, None) if options.accept_new => (HostKeyPolicy::TrustOnFirstUse, None, true),
-        (None, None) => bail!(
-            "no host key is pinned for {}:{}; pass --fingerprint <SHA256:...> or --accept-new to trust it on first use",
-            options.host,
-            options.port
-        ),
-    };
-
-    let target = SshTarget {
-        host: options.host.clone(),
-        port: options.port,
-        username: options.user.clone(),
-        password,
-        private_key,
-        terminal: "xterm-256color".to_owned(),
-        cols: 120,
-        rows: 36,
-        host_key_policy: policy,
-        expected_fingerprint,
-    };
-    let session = SshSession::connect(target).await?;
-    if remember {
-        known_hosts
-            .record(&options.host, options.port, &session.host_fingerprint)
-            .map_err(|error| anyhow!(error))
-            .with_context(|| {
-                format!(
-                    "failed to pin host key for {}:{} in {}",
-                    options.host,
-                    options.port,
-                    options.known_hosts.display()
-                )
-            })?;
-        eprintln!(
-            "pinned host key for {}:{}: {}",
-            options.host, options.port, session.host_fingerprint
-        );
-    }
+pub(crate) async fn run(options: RemoteOptions, action: SftpAction) -> Result<()> {
+    let session = remote::connect(&options).await?;
     let sftp = session.open_sftp().await?;
     let outcome = execute(&sftp, action).await;
     let _ = sftp.close().await;
@@ -550,6 +444,7 @@ fn sibling_temp_path(target: &str, suffix: &str) -> String {
     )
 }
 
+#[cfg(test)]
 fn normalize_fingerprint(input: &str) -> String {
     input
         .trim()

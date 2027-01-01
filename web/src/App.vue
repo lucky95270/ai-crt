@@ -48,6 +48,7 @@ import {
   type SessionStateMessage,
   type SshAuthMethod,
 } from "./protocol";
+import { parseQuickConnect } from "./connect-url";
 
 type ConnectionStatus = "idle" | "connecting" | "connected" | "closed" | "error";
 
@@ -85,6 +86,7 @@ const savedProfiles = ref<SessionProfile[]>([]);
 const knownHosts = ref<KnownHost[]>([]);
 const knownHostsError = ref<string | null>(null);
 const formError = ref<string | null>(null);
+const quickConnectInput = ref("");
 const activePolicy = ref<"strict" | "trust_on_first_use">("strict");
 const activeFingerprint = ref("");
 const activeTerminal = ref("xterm-256color");
@@ -1309,6 +1311,29 @@ function openConnectDialog() {
   });
 }
 
+function applyQuickConnect() {
+  const parsed = parseQuickConnect(quickConnectInput.value);
+  if (!parsed) {
+    showConnectError(
+      "Enter ssh://user@host:port, telnet://host[:port], or user@host[:port]",
+    );
+    return;
+  }
+  formError.value = null;
+  form.value.protocol = parsed.protocol;
+  form.value.host = parsed.host;
+  form.value.port = parsed.port;
+  if (parsed.username) {
+    form.value.username = parsed.username;
+  }
+  quickConnectInput.value = "";
+  nextTick(() => {
+    document
+      .getElementById(parsed.protocol === "ssh" ? "password-input" : "host-input")
+      ?.focus();
+  });
+}
+
 function disconnect() {
   closeSocket();
   sftpAvailable.value = false;
@@ -1803,6 +1828,17 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
+        <label class="field quick-connect-field">
+          <span>Quick connect</span>
+          <input
+            v-model="quickConnectInput"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="ssh://user@host:port, telnet://host, or user@host"
+            @keydown.enter.prevent="applyQuickConnect"
+          />
+        </label>
+
         <div class="form-grid two">
           <label class="field host-field">
             <span>Host</span>
@@ -1844,7 +1880,12 @@ onBeforeUnmount(() => {
           </label>
           <label v-if="form.authMethod === 'password'" class="field">
             <span>Password</span>
-            <input v-model="form.password" type="password" autocomplete="current-password" />
+            <input
+              id="password-input"
+              v-model="form.password"
+              type="password"
+              autocomplete="current-password"
+            />
           </label>
           <template v-else>
             <label class="field">

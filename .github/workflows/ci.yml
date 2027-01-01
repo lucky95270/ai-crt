@@ -45,6 +45,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      - run: npm test
 
   helm:
     runs-on: ubuntu-24.04
@@ -80,10 +81,14 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: android-actions/setup-android@v3
+        with:
+          # The action's default package list still includes `tools`, which was
+          # removed from the Android SDK repository and breaks sdkmanager.
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - run: gradle -p mobile/android assembleDebug -PaiCrtGatewayUrl=https://ci.invalid
+      - run: gradle -p mobile/android assembleDebug -PaiCrtGatewayUrl=https://ci.invalid -PaiCrtVersionName=0.0.0-ci -PaiCrtVersionCode=1
 
   ios:
     runs-on: macos-15
