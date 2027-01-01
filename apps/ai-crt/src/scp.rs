@@ -201,9 +201,12 @@ struct ScpFileHeader {
     name: String,
 }
 
+const MAX_STDERR_BYTES: usize = 8 * 1024;
+
 struct ScpReader {
     reader: SshReader,
     buffer: Vec<u8>,
+    stderr: Vec<u8>,
     exit_status: Option<u32>,
     closed: bool,
 }
@@ -213,9 +216,17 @@ impl ScpReader {
         Self {
             reader,
             buffer: Vec::new(),
+            stderr: Vec::new(),
             exit_status: None,
             closed: false,
         }
+    }
+
+    fn stderr_tail(&self) -> String {
+        let start = self.stderr.len().saturating_sub(512);
+        String::from_utf8_lossy(&self.stderr[start..])
+            .trim()
+            .to_owned()
     }
 
     async fn fill(&mut self, timeout: Duration) -> Result<bool> {
@@ -227,12 +238,17 @@ impl ScpReader {
                 .await
                 .map_err(|_| anyhow!("timed out waiting for the remote scp process"))?;
             match event {
-                Some(TerminalEvent::Data(data))
-                | Some(TerminalEvent::ExtendedData { data, .. }) => {
+                Some(TerminalEvent::Data(data)) => {
                     if !data.is_empty() {
                         self.buffer.extend_from_slice(&data);
                         return Ok(true);
                     }
+                }
+                // stderr is not part of the SCP protocol stream: remote login
+                // scripts or qemu warnings may write there, so keep it aside.
+                Some(TerminalEvent::ExtendedData { data, .. }) => {
+                    let room = MAX_STDERR_BYTES.saturating_sub(self.stderr.len());
+                    self.stderr.extend_from_slice(&data[..data.len().min(room)]);
                 }
                 Some(TerminalEvent::ExitStatus(status)) => self.exit_status = Some(status),
                 Some(TerminalEvent::ExitSignal { name, message }) => {
@@ -333,7 +349,11 @@ impl ScpReader {
     fn finish_check(&self) -> Result<()> {
         if let Some(status) = self.exit_status {
             if status != 0 {
-                bail!("remote scp exited with status {status}");
+                let detail = self.stderr_tail();
+                if detail.is_empty() {
+                    bail!("remote scp exited with status {status}");
+                }
+                bail!("remote scp exited with status {status}: {detail}");
             }
         }
         Ok(())
