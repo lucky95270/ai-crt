@@ -594,7 +594,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: container-bundles
-          path: dist/ai-crt-v*-{compose,swarm}-universal.tar.gz
+          path: |
+            dist/ai-crt-v*-compose-universal.tar.gz
+            dist/ai-crt-v*-swarm-universal.tar.gz
           if-no-files-found: error
 
   publish-release:
