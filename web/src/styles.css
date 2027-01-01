@@ -1285,3 +1285,88 @@ summary:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* SecureCRT-style menu bar, command window and status bar */
+.menubar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  height: 30px;
+  background: #0d1519;
+  border-bottom: 1px solid #1e2e35;
+  position: relative;
+  z-index: 40;
+}
+.menu-root { position: relative; }
+.menu-trigger {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #c9d6d3;
+  font-size: 13px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.menu-trigger:hover, .menu-trigger.open { background: #16242b; border-color: #24363e; color: #fff; }
+.menu-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  min-width: 230px;
+  margin-top: 2px;
+  padding: 4px;
+  background: #111b20;
+  border: 1px solid #24363e;
+  border-radius: 6px;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.5);
+  z-index: 60;
+}
+.menu-item {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 16px;
+  background: transparent;
+  border: 0;
+  color: #d9e5e2;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  text-align: left;
+}
+.menu-item:hover { background: #1c2c34; }
+.menu-shortcut { color: #7f9592; font-size: 12px; }
+.command-window {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: #0d1519;
+  border-top: 1px solid #1e2e35;
+}
+.command-label { color: #8ea3a0; font-size: 12px; white-space: nowrap; }
+.command-input {
+  flex: 1;
+  min-width: 0;
+  background: #0a1114;
+  border: 1px solid #24363e;
+  border-radius: 4px;
+  color: #d9e5e2;
+  font-size: 13px;
+  padding: 5px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.command-input:focus { outline: none; border-color: #3d8f8a; }
+.command-send {
+  background: #1d4b48;
+  border: 0;
+  color: #d9e5e2;
+  border-radius: 4px;
+  padding: 5px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.command-send:hover { background: #266460; }
+@media (max-width: 720px) { .menubar { overflow-x: auto; } .command-label { display: none; } }

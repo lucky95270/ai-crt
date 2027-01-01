@@ -1465,10 +1465,164 @@ onBeforeUnmount(() => {
   }
   terminal?.dispose();
 });
+
+// ---- SecureCRT-style menu bar, command window and zoom --------------------
+const menuOpen = ref<string | null>(null);
+const commandText = ref("");
+const commandWindowOpen = ref(true);
+const terminalZoom = ref(14);
+
+function toggleMenu(label: string) {
+  menuOpen.value = menuOpen.value === label ? null : label;
+}
+function terminalSelection(): string {
+  try {
+    return terminal && terminal.hasSelection() ? terminal.getSelection() : "";
+  } catch {
+    return "";
+  }
+}
+async function copySelection() {
+  const text = terminalSelection();
+  if (!text) {
+    showToast("没有选中的终端文本");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast("已复制到剪贴板");
+  } catch {
+    showToast("剪贴板不可用");
+  }
+}
+async function pasteToTerminal() {
+  if (status.value !== "connected") {
+    showToast("请先连接会话");
+    return;
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      sendFrame(FrameKind.PtyInput, encodeText(text));
+    }
+  } catch {
+    showToast("剪贴板不可用");
+  }
+}
+function selectAllTerminal() {
+  try {
+    terminal?.selectAll();
+  } catch {
+    // ignore
+  }
+}
+function applyZoom() {
+  if (terminal) {
+    terminal.options.fontSize = terminalZoom.value;
+  }
+}
+function zoomIn() {
+  terminalZoom.value = Math.min(32, terminalZoom.value + 1);
+  applyZoom();
+}
+function zoomOut() {
+  terminalZoom.value = Math.max(8, terminalZoom.value - 1);
+  applyZoom();
+}
+function zoomReset() {
+  terminalZoom.value = 14;
+  applyZoom();
+}
+function sendCommandToActive() {
+  const text = commandText.value;
+  if (!text.trim()) {
+    return;
+  }
+  if (status.value !== "connected") {
+    showToast("没有活动会话，无法发送命令");
+    return;
+  }
+  sendFrame(FrameKind.PtyInput, encodeText(text + "\r"));
+  commandText.value = "";
+}
+function toggleCommandWindow() {
+  commandWindowOpen.value = !commandWindowOpen.value;
+}
+function aboutDialog() {
+  showToast(`AI CRT v${appVersion.value || "0.2.0"} · protocol v1`);
+}
+const appMenus = computed(() => [
+  {
+    label: "文件(&F)",
+    items: [
+      { label: "连接(&C)...", shortcut: "Alt+C", action: openConnectDialog },
+      { label: "断开(&D)", shortcut: "", action: disconnect },
+      { label: "重新连接(&R)", shortcut: "", action: reconnect },
+      { label: "连接演示会话(&E)", shortcut: "", action: connectDemo },
+    ],
+  },
+  {
+    label: "编辑(&E)",
+    items: [
+      { label: "复制(&C)", shortcut: "Ctrl+Shift+C", action: copySelection },
+      { label: "粘贴(&P)", shortcut: "Ctrl+Shift+V", action: pasteToTerminal },
+      { label: "全选(&A)", shortcut: "", action: selectAllTerminal },
+    ],
+  },
+  {
+    label: "查看(&V)",
+    items: [
+      { label: "放大(&I)", shortcut: "Ctrl++", action: zoomIn },
+      { label: "缩小(&O)", shortcut: "Ctrl+-", action: zoomOut },
+      { label: "重置缩放(&R)", shortcut: "Ctrl+0", action: zoomReset },
+      { label: "会话管理器(&S)", shortcut: "Alt+M", action: toggleSessions },
+      { label: "检查器(&P)", shortcut: "", action: toggleInspector },
+    ],
+  },
+  {
+    label: "选项(&O)",
+    items: [
+      { label: "已知主机(&K)...", shortcut: "", action: openKnownHosts },
+      { label: "保存当前会话(&S)", shortcut: "", action: saveCurrentProfile },
+      { label: "导出会话(&E)...", shortcut: "", action: exportProfiles },
+    ],
+  },
+  {
+    label: "传输(&T)",
+    items: [
+      { label: "刷新远程目录(&R)", shortcut: "", action: loadFiles },
+      { label: "下载所选(&D)", shortcut: "", action: downloadSelected },
+      { label: "上传文件(&U)...", shortcut: "", action: chooseUpload },
+    ],
+  },
+  {
+    label: "工具(&T)",
+    items: [
+      { label: "命令窗口(&C)", shortcut: "Alt+G", action: toggleCommandWindow },
+      { label: "检查更新(&U)", shortcut: "", action: checkForUpdate },
+    ],
+  },
+  {
+    label: "窗口(&W)",
+    items: [
+      { label: "切换会话面板(&S)", shortcut: "", action: toggleSessions },
+      { label: "切换检查器(&I)", shortcut: "", action: toggleInspector },
+    ],
+  },
+  {
+    label: "帮助(&H)",
+    items: [{ label: "关于 AI CRT(&A)", shortcut: "", action: aboutDialog }],
+  },
+]);
+function runMenuItem(item: { action: () => void | Promise<void> }) {
+  menuOpen.value = null;
+  void item.action();
+}
+
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" @click="menuOpen = null">
     <header class="topbar">
       <button class="icon-button mobile-only" aria-label="Toggle sessions" @click="toggleSessions">
         <Menu :size="18" />
@@ -1516,6 +1670,30 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+    <nav class="menubar" aria-label="主菜单">
+      <div v-for="menu in appMenus" :key="menu.label" class="menu-root">
+        <button
+          type="button"
+          class="menu-trigger"
+          :class="{ open: menuOpen === menu.label }"
+          @click.stop="toggleMenu(menu.label)"
+        >
+          {{ menu.label }}
+        </button>
+        <div v-if="menuOpen === menu.label" class="menu-dropdown" @click.stop>
+          <button
+            v-for="item in menu.items"
+            :key="item.label"
+            type="button"
+            class="menu-item"
+            @click="runMenuItem(item)"
+          >
+            <span>{{ item.label }}</span>
+            <span class="menu-shortcut">{{ item.shortcut }}</span>
+          </button>
+        </div>
+      </div>
+    </nav>
 
     <div v-if="updateStatus?.update_available" class="update-banner" role="status">
       <Download :size="15" />
@@ -1691,6 +1869,17 @@ onBeforeUnmount(() => {
         <section class="terminal-surface">
           <div ref="terminalHost" class="terminal-host" aria-label="Interactive terminal"></div>
         </section>
+        <div v-if="commandWindowOpen" class="command-window" aria-label="发送命令到活动会话">
+          <span class="command-label">发送命令到活动会话</span>
+          <input
+            v-model="commandText"
+            class="command-input"
+            type="text"
+            placeholder="输入要发送到活动会话的命令，按 Enter 发送"
+            @keydown.enter.prevent="sendCommandToActive"
+          />
+          <button type="button" class="command-send" @click="sendCommandToActive">发送</button>
+        </div>
         <footer class="statusbar">
           <span class="statusbar-item">
             <Wifi v-if="status === 'connected'" :size="13" />
