@@ -321,6 +321,25 @@ if ($LASTEXITCODE -ne 0) {
 }
 $artifacts += $k8sArchive
 
+# Container compose / swarm bundles (web toggle env included in .env.example).
+$composeStage = Join-Path $dist "_compose"
+$swarmStage = Join-Path $dist "_swarm"
+New-Item -ItemType Directory -Force -Path $composeStage, $swarmStage | Out-Null
+Copy-Item -LiteralPath (Join-Path $root "deploy\docker\compose.yaml") -Destination $composeStage -Force
+Copy-Item -LiteralPath (Join-Path $root "deploy\docker\stack.yaml") -Destination $swarmStage -Force
+$envExample = "AI_CRT_IMAGE=ghcr.io/lucky95270/ai-crt:v$Version`nAI_CRT_PORT=8787`nAI_CRT_WEB_ENABLED=true`nAI_CRT_AUTH_TOKEN=replace-with-openssl-rand-base64-48`n"
+[IO.File]::WriteAllText((Join-Path $composeStage ".env.example"), $envExample, $utf8NoBom)
+[IO.File]::WriteAllText((Join-Path $swarmStage ".env.example"), $envExample, $utf8NoBom)
+$composeArchive = Join-Path $dist "$prefix-compose-universal.tar.gz"
+$swarmArchive = Join-Path $dist "$prefix-swarm-universal.tar.gz"
+& "$env:SystemRoot\System32\tar.exe" -C $composeStage -czf $composeArchive .
+if ($LASTEXITCODE -ne 0) { throw "Failed to create $composeArchive" }
+& "$env:SystemRoot\System32\tar.exe" -C $swarmStage -czf $swarmArchive .
+if ($LASTEXITCODE -ne 0) { throw "Failed to create $swarmArchive" }
+Remove-Item -LiteralPath $composeStage, $swarmStage -Recurse -Force
+$artifacts += $composeArchive
+$artifacts += $swarmArchive
+
 if (-not $SkipDocker) {
     Write-Step "Build and export Linux amd64 OCI image (runtime image with RDP engine)"
     $linuxRoot = Wsl-Path $X86Distro $root
