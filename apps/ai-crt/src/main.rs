@@ -1,5 +1,6 @@
 mod config;
 mod desktop;
+mod forward;
 mod known_hosts;
 mod profiles;
 mod rdp;
@@ -124,6 +125,20 @@ enum Command {
         options: RemoteArgs,
         #[command(subcommand)]
         action: ScpActionArgs,
+    },
+    /// Forward TCP traffic through an SSH session (local and dynamic SOCKS5 tunnels).
+    Forward {
+        #[command(flatten)]
+        options: RemoteArgs,
+        /// Local forward rule: [bind_host:]bind_port:target_host:target_port
+        #[arg(long = "local", value_name = "SPEC")]
+        locals: Vec<String>,
+        /// Dynamic SOCKS5 proxy bind address: [bind_host:]port
+        #[arg(long = "dynamic", value_name = "SPEC")]
+        dynamics: Vec<String>,
+        /// Stop forwarding after this many seconds (default: run until Ctrl+C).
+        #[arg(long)]
+        exit_after: Option<u64>,
     },
     /// Check the release update feed for a newer version.
     Update {
@@ -422,6 +437,15 @@ async fn main() -> anyhow::Result<()> {
             };
             sftp::run(options, action).await
         }
+        Command::Forward {
+            options,
+            locals,
+            dynamics,
+            exit_after,
+        } => {
+            let options = options.into_options();
+            forward::run(options, &locals, &dynamics, exit_after).await
+        }
         Command::Scp { options, action } => {
             let options = options.into_options();
             let action = match action {
@@ -717,6 +741,37 @@ mod tests {
             } => {
                 assert_eq!(key, "web.port");
                 assert_eq!(value, "9123");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cli_parses_forward_command() {
+        let cli = Cli::try_parse_from([
+            "ai-crt",
+            "forward",
+            "--host",
+            "example.com",
+            "--user",
+            "ops",
+            "--local",
+            "18080:10.0.0.5:80",
+            "--dynamic",
+            "1080",
+            "--accept-new",
+        ])
+        .expect("parse forward");
+        match cli.command {
+            Command::Forward {
+                locals,
+                dynamics,
+                exit_after,
+                ..
+            } => {
+                assert_eq!(locals, vec!["18080:10.0.0.5:80"]);
+                assert_eq!(dynamics, vec!["1080"]);
+                assert_eq!(exit_after, None);
             }
             other => panic!("unexpected command: {other:?}"),
         }

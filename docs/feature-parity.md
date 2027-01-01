@@ -35,7 +35,7 @@
 | SSH2 密钥 | Ed25519、ECDSA、RSA；OpenSSH 公钥/私钥与证书 | P0 | 生成、导入、认证、撤销与错误密钥拒绝用例 |
 | 现代密码套件 | ChaCha20-Poly1305、AES-GCM、AES-CTR/CBC；安全默认与显式禁用旧算法 | P0 | 弱算法策略测试和抓包算法清单 |
 | MAC/KEX | SHA-2、UMAC 等标准组合；优先现代 KEX | P1 | OpenSSH `-Q` 支持列表交叉测试 |
-| SSH 转发 | local、remote、dynamic SOCKS；可选 X11 和 agent forwarding | P1 | 端口转发端到端和数据面审计 |
+| SSH 转发 | local TCP 转发与 dynamic SOCKS5 代理已实现（`ai-crt forward --local/--dynamic`，已对 WSL 节点端到端实测）；remote 转发、ProxyJump、X11 与 agent forwarding 待实现 | P1 | 端口转发端到端和数据面审计 |
 | 跳板与代理 | ProxyJump、堡垒机链、HTTP/SOCKS 代理、本地代理命令 | P1 | 多跳链路、认证失败和断线恢复测试 |
 | 已知主机 | TOFU、host key 固定、配置导入、证书信任策略 | P0 | 主机密钥变更告警和阻断测试 |
 | 密钥代理 | 内置 agent，显式添加、列出、移除密钥 | P1 | 权限隔离和进程退出清理测试 |

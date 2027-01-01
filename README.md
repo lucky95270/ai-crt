@@ -164,6 +164,10 @@ AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/repor
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops put ./report.csv /srv/report.csv
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops get /srv/report.csv ./report.csv
 
+# SSH tunnels: local TCP forwarding and a dynamic SOCKS5 proxy over one session.
+ai-crt forward --host bastion.example.com --user ops --accept-new \
+  --local 127.0.0.1:18080:10.0.0.5:80 --dynamic 127.0.0.1:1080
+
 # RDP: every argument after `rdp` is forwarded to the bundled engine.
 ai-crt rdp doctor
 ai-crt rdp connect --server rdp.example.com:3389 -u ops -p "$RDP_PASSWORD" --no-prompt

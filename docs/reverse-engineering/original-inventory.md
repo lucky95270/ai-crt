@@ -42,7 +42,7 @@ milestones for a clean-room Rust rewrite with web/mobile parity.
 | CLI tools parity | `vsftp`/`vsh`/`sfxcl`/`vcp` equivalents | `ai-crt sftp`, `ai-crt scp` done; batch/exec/compare tools pending |
 | Sessions | Session manager (tree, folders), saved sessions, import/export, quick connect, tabs/tiles, multi-session send, command window, scratchpad | Saved profiles + known hosts + quick connect + single/multi-tab terminal UI; session tree, command window, scratchpad, tile layout pending |
 | Automation | Script runtime (was VBScript/Python) | Planned: sandboxed Rust/Lua/WASM scripting API; not started |
-| Tunnels/proxies | Local/remote/dynamic forwarding, ProxyJump/bastion, HTTP/SOCKS proxy, agent forwarding | Pending |
+| Tunnels/proxies | Local/remote/dynamic forwarding, ProxyJump/bastion, HTTP/SOCKS proxy, agent forwarding | Local TCP forwarding and dynamic SOCKS5 proxy implemented (`ai-crt forward --local/--dynamic`, verified end-to-end against a WSL node); remote forwarding, ProxyJump, HTTP/SOCKS proxy, agent forwarding pending |
 | Logging/printing/themes | Raw/annotated logs, replay, printable output, color schemes | Logging/replay/themes pending |
 | Desktop app | Native window app, settings | `AI CRT.exe` (Windows, WebView2) / `ai-crt-gui` (macOS, WKWebView) native window app added; Linux uses browser desktop mode |
 | Web client | Browser terminal + SFTP + session management + RDP via web, low latency, token auth, PWA | Done (WebSocket binary protocol, xterm.js UI, PWA, auth token, update banner) |

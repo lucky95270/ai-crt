@@ -486,6 +486,32 @@ fn fingerprints_equal(expected: &str, actual: &str) -> bool {
     normalize_fingerprint(expected) == normalize_fingerprint(actual)
 }
 
+impl SshSession {
+    /// Open an RFC 4254 `direct-tcpip` channel to `host:port` through this
+    /// session. Used for local/dynamic (SOCKS5) port forwarding and jump-host
+    /// style connections; the returned stream implements `AsyncRead` and
+    /// `AsyncWrite`.
+    pub async fn open_direct_tcpip(
+        &self,
+        host: &str,
+        port: u16,
+        originator_address: &str,
+        originator_port: u16,
+    ) -> Result<russh::ChannelStream<russh::client::Msg>, SshError> {
+        let channel = self
+            .handle
+            .channel_open_direct_tcpip(
+                host,
+                u32::from(port),
+                originator_address,
+                u32::from(originator_port),
+            )
+            .await
+            .map_err(SshError::Channel)?;
+        Ok(channel.into_stream())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
