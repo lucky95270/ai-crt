@@ -6,12 +6,20 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=ai-crt
-Group=ai-crt
-EnvironmentFile=/etc/ai-crt/ai-crt.env
-ExecStart=/usr/local/bin/ai-crt serve --bind 0.0.0.0:8787 --web-root /usr/share/ai-crt/web
+# DynamicUser creates an ephemeral system user on start, so the package works
+# immediately after installation without a separate useradd step.
+DynamicUser=yes
+Environment=AI_CRT_BIND=127.0.0.1:8787
+Environment=AI_CRT_WEB_ROOT=/usr/share/ai-crt/web
+Environment=AI_CRT_PROFILE_STORE=/var/lib/ai-crt/profiles.json
+Environment=AI_CRT_KNOWN_HOSTS=/var/lib/ai-crt/known_hosts.json
+Environment=RUST_LOG=ai_crt_server=info
+# Optional: overrides the values above (AI_CRT_BIND, AI_CRT_AUTH_TOKEN, ...).
+EnvironmentFile=-/etc/ai-crt/ai-crt.env
+ExecStart=/usr/local/bin/ai-crt serve --bind ${AI_CRT_BIND} --web-root ${AI_CRT_WEB_ROOT}
 StateDirectory=ai-crt
 StateDirectoryMode=0750
+WorkingDirectory=/var/lib/ai-crt
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20

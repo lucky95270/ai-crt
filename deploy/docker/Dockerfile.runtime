@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1.7
 # Runtime-only image assembled from prebuilt artifacts.
 #
-# The release workflow builds the binary natively per architecture (no
+# The release workflow builds the binaries natively per architecture (no
 # emulated cargo/npm) and passes a context containing:
-#   bin/amd64/ai-crt, bin/arm64/ai-crt, web/...
+#   bin/amd64/ai-crt, bin/amd64/ironrdp-agent,
+#   bin/arm64/ai-crt, bin/arm64/ironrdp-agent, web/...
 # buildx sets TARGETARCH to amd64 or arm64 for each platform of the manifest.
 
 FROM debian:bookworm-slim AS runtime
@@ -13,7 +14,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin ai-crt \
     && install -d -o 10001 -g 10001 /app/web /data
-COPY --chmod=0755 bin/${TARGETARCH}/ai-crt /usr/local/bin/ai-crt
+COPY bin/${TARGETARCH}/ai-crt /usr/local/bin/ai-crt
+COPY bin/${TARGETARCH}/ironrdp-agent /usr/local/bin/ironrdp-agent
+RUN chmod 0755 /usr/local/bin/ai-crt /usr/local/bin/ironrdp-agent
 COPY --chown=10001:10001 web/ /app/web/
 
 ENV AI_CRT_WEB_ROOT=/app/web \

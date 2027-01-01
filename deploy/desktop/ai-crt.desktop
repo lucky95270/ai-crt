@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=AI CRT
+Name[zh_CN]=AI CRT 远程终端
+Name[hi_IN]=AI CRT रिमोट टर्मिनल
+Name[es]=AI CRT Terminal Remoto
+Name[id_ID]=AI CRT Terminal Jarak Jauh
+Name[pt_BR]=AI CRT Terminal Remoto
+Comment=Remote terminal and file-transfer client (SSH, Telnet, SFTP, SCP, RDP)
+Comment[zh_CN]=远程终端与文件传输客户端（SSH、Telnet、SFTP、SCP、RDP）
+Exec=/usr/local/bin/ai-crt desktop
+Icon=ai-crt
+Terminal=false
+Categories=Network;RemoteAccess;Utility;
+Keywords=ssh;telnet;sftp;scp;rdp;terminal;remote;file transfer;
+StartupNotify=true

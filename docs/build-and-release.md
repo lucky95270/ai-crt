@@ -107,26 +107,30 @@ Android 最低 API 建议先固定为 API 26（Android 8.0），最终值由终�
 
 ## 4. 产物契约与命名
 
-统一命名格式：
+统一命名格式（版本号一律带 `v` 前缀，与 Release tag、`ai-crt --version` 输出一致）：
 
 ```text
-ai-crt_<semver>_<os>_<arch>_<variant>.<ext>
+ai-crt-v<version>-<platform>-<arch>[-<variant>].<ext>
 ```
 
-示例：
+示例（完整清单见 `docs/deployment-packages.md`）：
 
 ```text
-ai-crt_1.2.3_linux_x86_64_musl.tar.gz
-ai-crt_1.2.3_linux_aarch64_gnu.tar.gz
-ai-crt_1.2.3_windows_x86_64_msvc.zip
-ai-crt_1.2.3_windows_x86_64.msi
-ai-crt_1.2.3_macos_universal.dmg
-ai-crt_1.2.3_android_arm64-v8a.apk
-ai-crt_1.2.3_android_x86_64.apk
-ai-crt_1.2.3_android.aab
-ai-crt_1.2.3_ios_arm64.ipa
-ai-crt_1.2.3_openharmony_arm64.hap
-ai-crt-1.2.3.tgz
+ai-crt-v0.2.0-linux-x86_64.tar.gz / .deb / .rpm
+ai-crt-v0.2.0-linux-aarch64.tar.gz / .deb / .rpm
+ai-crt-v0.2.0-windows-x86_64.zip
+ai-crt-v0.2.0-windows-aarch64.zip
+ai-crt-v0.2.0-macos-universal.tar.gz
+ai-crt-v0.2.0-android-universal.apk / .aab
+ai-crt-v0.2.0-android-universal-debug.apk
+ai-crt-v0.2.0-ios-universal-unsigned.xcarchive.zip
+ai-crt-v0.2.0-harmonyos-universal-pwa.tar.gz
+ai-crt-v0.2.0-web-universal-pwa.tar.gz
+ai-crt-v0.2.0-linux-amd64-docker.tar.gz
+ai-crt-v0.2.0-linux-arm64-docker.tar.gz
+ai-crt-v0.2.0-kubernetes-universal-helm.tgz
+ai-crt-v0.2.0-kubernetes-universal-manifests.tar.gz
+ai-crt-v0.2.0-sbom.spdx.json
 ```
 
 每次正式发布必须同时生成：

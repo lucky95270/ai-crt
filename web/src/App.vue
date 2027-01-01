@@ -86,6 +86,7 @@ const savedProfiles = ref<SessionProfile[]>([]);
 const knownHosts = ref<KnownHost[]>([]);
 const knownHostsError = ref<string | null>(null);
 const updateStatus = ref<UpdateStatus | null>(null);
+const appVersion = ref("");
 const formError = ref<string | null>(null);
 const quickConnectInput = ref("");
 const activePolicy = ref<"strict" | "trust_on_first_use">("strict");
@@ -400,6 +401,21 @@ async function apiErrorMessage(response: Response): Promise<string> {
     return body.message || `${response.status} ${response.statusText}`;
   } catch {
     return `${response.status} ${response.statusText}`;
+  }
+}
+
+async function loadAppVersion() {
+  try {
+    const response = await fetch("/api/v1/info");
+    if (!response.ok) {
+      return;
+    }
+    const body = (await response.json()) as { version?: string };
+    if (body.version) {
+      appVersion.value = body.version;
+    }
+  } catch {
+    // Version display is informational only.
   }
 }
 
@@ -1435,6 +1451,7 @@ onMounted(async () => {
   await connectDemo();
   void loadProfiles();
   void checkForUpdate();
+  void loadAppVersion();
 });
 
 onBeforeUnmount(() => {
@@ -1863,7 +1880,7 @@ onBeforeUnmount(() => {
         </section>
 
         <div class="inspector-footer">
-          <span>protocol v1</span>
+          <span>ai-crt {{ appVersion ? `v${appVersion}` : "" }} · protocol v1</span>
           <span>seq {{ lastSequence }}</span>
         </div>
       </aside>

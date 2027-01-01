@@ -46,7 +46,7 @@
 | 串口 | Windows/Linux/macOS 串口、波特率、校验位、流控 | P1 | 虚拟串口回环测试 |
 | 移动串口 | Android USB OTG/USB CDC；其他移动平台通过网关或受支持外设 | P2 | 实机设备矩阵和权限测试 |
 | 本地 Shell | 本地进程 PTY、尺寸同步、退出码与信号处理 | P1 | Windows ConPTY 与 Unix PTY 测试 |
-| RDP | 独立桌面会话或受许可协议约束的远程桌面嵌入 | Gated | 第三方协议库与分发许可评审 |
+| RDP | 通过随包分发的 Apache-2.0 `ironrdp-agent 0.2.0` 引擎提供独立 RDP 会话（`ai-crt rdp connect/status/screenshot/clipboard/…`），含剪贴板文本、RDPDR 下载目录与剪贴板文件传输 | P1（已实现并实测） | 2027-01-01 本机 Windows RDP 实测：连接 0.86s、输入到帧 133–170ms、双向文本剪贴板、RDPDR 下载与剪贴板文件传输 SHA-256 校验通过（见 `docs/verification/rdp-localhost-2027-01-01.md`） |
 | 自动登录 | 登录脚本、提示匹配、延迟、重试上限与敏感信息脱敏 | P1 | 确定性交互状态机测试 |
 | 连接恢复 | 心跳、超时、重连退避、网络切换恢复 | P1 | 断网/恢复与移动网络切换测试 |
 

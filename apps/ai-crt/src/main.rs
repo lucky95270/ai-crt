@@ -1,5 +1,7 @@
+mod desktop;
 mod known_hosts;
 mod profiles;
+mod rdp;
 mod remote;
 mod scp;
 mod sftp;
@@ -15,7 +17,7 @@ use uuid::Uuid;
 #[derive(Debug, Parser)]
 #[command(
     name = "ai-crt",
-    version,
+    version = concat!("v", env!("CARGO_PKG_VERSION")),
     about = "Clean-room remote terminal platform"
 )]
 struct Cli {
@@ -27,7 +29,7 @@ struct Cli {
 enum Command {
     /// Run the HTTP/WebSocket gateway and optional embedded web root.
     Serve {
-        #[arg(long, default_value = "127.0.0.1:8787")]
+        #[arg(long, env = "AI_CRT_BIND", default_value = "127.0.0.1:8787")]
         bind: SocketAddr,
         #[arg(long, env = "AI_CRT_WEB_ROOT", default_value = "web/dist")]
         web_root: PathBuf,
@@ -51,6 +53,17 @@ enum Command {
         allowed_origin: Vec<String>,
         #[arg(long, env = "AI_CRT_UPDATE_FEED")]
         update_feed: Option<String>,
+    },
+    /// Start the gateway on loopback and open the browser UI (desktop mode).
+    Desktop {
+        #[arg(long, env = "AI_CRT_BIND", default_value = "127.0.0.1:8787")]
+        bind: SocketAddr,
+        /// Directory containing index.html; auto-detected from the install layout when omitted.
+        #[arg(long)]
+        web_root: Option<PathBuf>,
+        /// Do not launch the system browser automatically.
+        #[arg(long)]
+        no_open: bool,
     },
     /// Print build and protocol information.
     Version,
@@ -99,6 +112,26 @@ enum Command {
         #[command(subcommand)]
         action: UpdateAction,
     },
+    /// Drive RDP sessions through the bundled ironrdp-agent engine.
+    ///
+    /// Every argument after `rdp` is forwarded to the engine, e.g.
+    /// `ai-crt rdp connect --server host:3389 -u user -p pass --no-prompt`.
+    Rdp {
+        #[command(subcommand)]
+        action: RdpAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum RdpAction {
+    /// Check that the bundled RDP engine is installed and runnable.
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Forward any other subcommand and its arguments to the RDP engine.
+    #[command(external_subcommand)]
+    External(Vec<String>),
 }
 
 #[derive(Debug, Subcommand)]
@@ -276,9 +309,21 @@ async fn main() -> anyhow::Result<()> {
             })
             .await
         }
+        Command::Desktop {
+            bind,
+            web_root,
+            no_open,
+        } => {
+            desktop::run(desktop::DesktopOptions {
+                bind,
+                web_root,
+                no_open,
+            })
+            .await
+        }
         Command::Version => {
             println!(
-                "ai-crt {} protocol-v{}",
+                "ai-crt v{} protocol-v{}",
                 env!("CARGO_PKG_VERSION"),
                 ai_crt_protocol::PROTOCOL_VERSION
             );
@@ -339,6 +384,10 @@ async fn main() -> anyhow::Result<()> {
         Command::Update { action } => match action {
             UpdateAction::Check { feed, json } => update_check(&feed, json),
             UpdateAction::Download { feed, output, json } => update_download(&feed, &output, json),
+        },
+        Command::Rdp { action } => match action {
+            RdpAction::Doctor { json } => rdp::doctor(json),
+            RdpAction::External(args) => std::process::exit(rdp::passthrough(&args)?),
         },
     }
 }
@@ -525,6 +574,39 @@ mod tests {
             cli.command,
             Command::Update {
                 action: UpdateAction::Check { json: true, .. }
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "ai-crt",
+            "rdp",
+            "connect",
+            "--server",
+            "rdp.example.test:3389",
+            "--no-prompt",
+        ])
+        .expect("parse rdp passthrough");
+        match cli.command {
+            Command::Rdp {
+                action: RdpAction::External(args),
+            } => assert_eq!(
+                args,
+                vec![
+                    "connect",
+                    "--server",
+                    "rdp.example.test:3389",
+                    "--no-prompt"
+                ]
+            ),
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli =
+            Cli::try_parse_from(["ai-crt", "rdp", "doctor", "--json"]).expect("parse rdp doctor");
+        assert!(matches!(
+            cli.command,
+            Command::Rdp {
+                action: RdpAction::Doctor { json: true }
             }
         ));
     }

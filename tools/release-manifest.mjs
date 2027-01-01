@@ -6,8 +6,21 @@
 //   node tools/release-manifest.mjs <dist-dir> --version 0.2.0 --tag v0.2.0 \
 //        --repo lucky95270/ai-crt [--base-url URL] [--output path]
 //
-// The manifest is consumed by `ai-crt update check`, `GET /api/v1/update` and
-// the web update banner.
+// Artifact naming convention (international, version- and architecture-aware):
+//   ai-crt-v<version>-<platform>-<arch>[-<variant>].<extension>
+// Examples:
+//   ai-crt-v0.2.0-linux-x86_64.tar.gz
+//   ai-crt-v0.2.0-windows-aarch64.zip
+//   ai-crt-v0.2.0-macos-universal.tar.gz
+//   ai-crt-v0.2.0-android-universal-debug.apk
+//   ai-crt-v0.2.0-ios-universal-unsigned.xcarchive.zip
+//   ai-crt-v0.2.0-harmonyos-universal-pwa.tar.gz
+//   ai-crt-v0.2.0-web-universal-pwa.tar.gz
+//   ai-crt-v0.2.0-kubernetes-universal-helm.tgz
+//   ai-crt-v0.2.0-sbom.spdx.json
+//
+// The manifest is consumed by `ai-crt update check/download`,
+// `GET /api/v1/update` and the web update banner.
 
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -67,61 +80,43 @@ function normalizeArch(arch) {
   }
 }
 
-export function inferAsset(name) {
-  if (name === "sbom.spdx.json" || name === "sbom.cdx.json") {
+export function inferAsset(rawName) {
+  const name = rawName.toLowerCase();
+  if (name === "sbom.spdx.json" || /^ai-crt-v.+?-sbom\.spdx\.json$/.test(name)) {
     return { platform: "any", arch: "any", kind: "sbom" };
   }
-  let match = /^ai-crt-(\d+\.\d+\.\d+)\.tgz$/.exec(name);
+  let match = /^ai-crt-v.+?-(kubernetes)-([a-z0-9_]+)-helm\.tgz$/.exec(name);
   if (match) {
     return { platform: "kubernetes", arch: "universal", kind: "helm" };
   }
-  match = /^ai-crt_[^_]+_(linux)_(amd64|arm64|x86_64|aarch64)\.docker\.tar\.gz$/.exec(name);
+  match = /^ai-crt-v.+?-(kubernetes)-([a-z0-9_]+)-manifests\.tar\.gz$/.exec(name);
+  if (match) {
+    return { platform: "kubernetes", arch: "universal", kind: "manifests" };
+  }
+  match = /^ai-crt-v.+?-(linux)-(amd64|arm64|x86_64|aarch64)-docker\.tar\.gz$/.exec(name);
   if (match) {
     return { platform: "container", arch: normalizeArch(match[2]), kind: "docker-archive" };
   }
-  match = /^ai-crt_[^_]+_(ios|android|harmony)_(unsigned|universal)\.xcarchive\.zip$/.exec(name);
+  match = /^ai-crt-v.+?-(ios|android)-(universal)(-unsigned|-debug)?\.(xcarchive\.zip|apk|aab|ipa)$/.exec(
+    name,
+  );
   if (match) {
-    return {
-      platform: match[1] === "harmony" ? "harmonyos" : match[1],
-      arch: "universal",
-      kind: "xcarchive",
-    };
+    const kind = match[4] === "xcarchive.zip" ? "xcarchive" : match[4];
+    return { platform: match[1], arch: "universal", kind };
   }
-  match = /^ai-crt_[^_]+_(linux|windows)_(x86_64|aarch64|arm64|armv7|x86)\.(tar\.gz|zip|deb|rpm)$/.exec(
+  match = /^ai-crt-v.+?-(linux|windows)-(x86_64|aarch64|arm64|armv7|x86)\.(tar\.gz|zip|deb|rpm)$/.exec(
     name,
   );
   if (match) {
     return { platform: match[1], arch: normalizeArch(match[2]), kind: match[3] };
   }
-  match = /^ai-crt_[^_]+_(macos)_(universal)\.(tar\.gz|zip|dmg)$/.exec(name);
+  match = /^ai-crt-v.+?-(macos)-(universal)\.(tar\.gz|zip|dmg)$/.exec(name);
   if (match) {
-    return { platform: match[1], arch: "universal", kind: match[3] };
+    return { platform: "macos", arch: "universal", kind: match[3] };
   }
-  match = /^ai-crt_[^_]+_(web|harmony)_(pwa)\.(tar\.gz|zip)$/.exec(name);
+  match = /^ai-crt-v.+?-(web|harmonyos)-(universal)-pwa\.(tar\.gz|zip)$/.exec(name);
   if (match) {
-    return {
-      platform: match[1] === "harmony" ? "harmonyos" : "web",
-      arch: "universal",
-      kind: "pwa",
-    };
-  }
-  match = /^ai-crt_[^_]+_(android|ios|harmony|web)_(universal)(_debug)?\.(apk|aab|ipa|tar\.gz|zip)$/.exec(
-    name,
-  );
-  if (match) {
-    return {
-      platform: match[1] === "harmony" ? "harmonyos" : match[1],
-      arch: "universal",
-      kind: match[4],
-    };
-  }
-  match = /^ai-crt_[^_]+_([a-z0-9]+)_([a-z0-9_]+)\.(apk|aab|ipa|tar\.gz|zip|deb|rpm)$/.exec(name);
-  if (match) {
-    return {
-      platform: match[1] === "harmony" ? "harmonyos" : match[1],
-      arch: normalizeArch(match[2]),
-      kind: match[3],
-    };
+    return { platform: match[1], arch: "universal", kind: "pwa" };
   }
   const extension = path.extname(name).replace(/^\./, "") || "file";
   return { platform: "any", arch: "any", kind: extension };

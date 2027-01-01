@@ -18,6 +18,7 @@ permissions:
 env:
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   RELEASE_REPO: lucky95270/ai-crt
+  RDP_AGENT_VERSION: "0.2.0"
 
 jobs:
   web:
@@ -41,7 +42,7 @@ jobs:
           set -euo pipefail
           version="${RELEASE_TAG#v}"
           mkdir -p dist
-          tar -C web/dist -czf "dist/ai-crt_${version}_web_pwa.tar.gz" .
+          tar -C web/dist -czf "dist/ai-crt-v${version}-web-universal-pwa.tar.gz" .
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist
@@ -50,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: web-pwa
-          path: dist/ai-crt_*_web_pwa.tar.gz
+          path: dist/ai-crt-v*-web-universal-pwa.tar.gz
           if-no-files-found: error
 
   linux:
@@ -61,11 +62,11 @@ jobs:
         include:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-musl
-            platform: linux_x86_64
+            platform: linux-x86_64
             arch: x86_64
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            platform: linux_aarch64
+            platform: linux-aarch64
             arch: aarch64
     runs-on: ${{ matrix.runner }}
     steps:
@@ -85,7 +86,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
-      - name: Build static musl binary
+      - name: Build static ai-crt and RDP agent
         shell: bash
         run: |
           set -euo pipefail
@@ -93,19 +94,27 @@ jobs:
           export "CC_$(echo "$target" | tr '-' '_')=musl-gcc"
           export "CARGO_TARGET_$(echo "$target" | tr '[:lower:]' '[:upper:]' | tr '-' '_')_LINKER=musl-gcc"
           cargo build --locked --release -p ai-crt --target "$target"
+          cargo install ironrdp-agent --version "$RDP_AGENT_VERSION" --locked \
+            --target "$target" --root target/rdp-agent --target-dir target/rdp-agent-target
           file "target/$target/release/ai-crt"
+          file target/rdp-agent/bin/ironrdp-agent
       - name: Package Linux bundle, deb and rpm
         shell: bash
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
-          name="ai-crt_${version}_${{ matrix.platform }}"
+          name="ai-crt-v${version}-${{ matrix.platform }}"
           stage="dist/$name"
-          mkdir -p "$stage/web" "$stage/systemd" dist/packages
+          mkdir -p "$stage/web" "$stage/systemd" "$stage/desktop" "$stage/icons" dist/packages
           cp "target/${{ matrix.target }}/release/ai-crt" "$stage/"
+          cp target/rdp-agent/bin/ironrdp-agent "$stage/"
+          chmod 0755 "$stage/ai-crt" "$stage/ironrdp-agent"
           cp -R web/dist/. "$stage/web/"
           cp README.md LICENSE "$stage/"
           cp deploy/systemd/ai-crt.service deploy/systemd/ai-crt.env.example "$stage/systemd/"
+          cp deploy/desktop/ai-crt.desktop deploy/desktop/start-ai-crt.sh "$stage/desktop/"
+          chmod 0755 "$stage/desktop/start-ai-crt.sh"
+          cp web/public/icon-192.png web/public/icon-512.png web/public/icon.svg "$stage/icons/"
           tar -C dist -czf "dist/${name}.tar.gz" "$name"
           bash packaging/linux/build-deb.sh "$version" "${{ matrix.arch }}" "$stage" dist/packages
           bash packaging/linux/build-rpm.sh "$version" "${{ matrix.arch }}" "$stage" dist/packages
@@ -125,11 +134,13 @@ jobs:
         include:
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
-            platform: windows_x86_64
+            platform: windows-x86_64
+            arch: x86_64
             experimental: false
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            platform: windows_aarch64
+            platform: windows-aarch64
+            arch: aarch64
             experimental: true
     runs-on: ${{ matrix.runner }}
     # The Windows arm64 runner is still rolling out; do not block the rest of
@@ -148,17 +159,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
-      - run: cargo build --locked --release -p ai-crt --target ${{ matrix.target }}
+      - name: Build ai-crt and RDP agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p ai-crt --target "${{ matrix.target }}"
+          cargo install ironrdp-agent --version "$RDP_AGENT_VERSION" --locked \
+            --target "${{ matrix.target }}" --root target/rdp-agent --target-dir target/rdp-agent-target
+          ls -la target/rdp-agent/bin
       - name: Package Windows zip
         shell: pwsh
         run: |
           $version = $env:RELEASE_TAG -replace '^v', ''
-          $name = "ai-crt_${version}_${{ matrix.platform }}"
+          $name = "ai-crt-v${version}-${{ matrix.platform }}"
           $stage = "dist/$name"
           New-Item -ItemType Directory -Force -Path "$stage/web" | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/ai-crt.exe" "$stage/"
+          Copy-Item "target/rdp-agent/bin/ironrdp-agent.exe" "$stage/"
           Copy-Item "web/dist/*" "$stage/web/" -Recurse
           Copy-Item README.md, LICENSE "$stage/"
+          Copy-Item deploy/desktop/ai-crt-desktop.cmd, deploy/desktop/ai-crt-serve.cmd "$stage/"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip"
       - uses: actions/upload-artifact@v4
         with:
@@ -182,7 +202,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-macos-universal
-      - name: Build universal binary
+      - name: Build universal ai-crt and RDP agent
         shell: bash
         run: |
           set -euo pipefail
@@ -192,18 +212,29 @@ jobs:
           lipo -create -output target/universal/ai-crt \
             target/x86_64-apple-darwin/release/ai-crt \
             target/aarch64-apple-darwin/release/ai-crt
+          for triple in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo install ironrdp-agent --version "$RDP_AGENT_VERSION" --locked \
+              --target "$triple" --root "target/rdp-$triple" --target-dir target/rdp-agent-target
+          done
+          lipo -create -output target/universal/ironrdp-agent \
+            target/rdp-aarch64-apple-darwin/bin/ironrdp-agent \
+            target/rdp-x86_64-apple-darwin/bin/ironrdp-agent
           lipo -info target/universal/ai-crt
+          lipo -info target/universal/ironrdp-agent
       - name: Package macOS bundle
         shell: bash
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
-          name="ai-crt_${version}_macos_universal"
+          name="ai-crt-v${version}-macos-universal"
           stage="dist/$name"
           mkdir -p "$stage/web"
-          cp target/universal/ai-crt "$stage/"
+          cp target/universal/ai-crt target/universal/ironrdp-agent "$stage/"
+          chmod 0755 "$stage/ai-crt" "$stage/ironrdp-agent"
           cp -R web/dist/. "$stage/web/"
           cp README.md LICENSE "$stage/"
+          cp "deploy/desktop/AI CRT.command" deploy/desktop/start-ai-crt.sh "$stage/"
+          chmod 0755 "$stage/AI CRT.command" "$stage/start-ai-crt.sh"
           tar -C dist -czf "dist/${name}.tar.gz" "$name"
       - uses: actions/upload-artifact@v4
         with:
@@ -254,14 +285,14 @@ jobs:
             version_code=$((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
           fi
           if [ "$version_code" -lt 1 ]; then version_code=1; fi
-          gradle_args=(-p mobile/android -PaiCrtGatewayUrl="$gateway" -PaiCrtVersionName="$version" -PaiCrtVersionCode="$version_code")
+          gradle_args=(-p mobile/android -PaiCrtGatewayUrl="$gateway" -PaiCrtVersionName="v${version}" -PaiCrtVersionCode="$version_code")
           if [ -n "${AI_CRT_ANDROID_KEYSTORE:-}" ]; then
             gradle "${gradle_args[@]}" assembleRelease bundleRelease
-            cp mobile/android/app/build/outputs/apk/release/*.apk "dist/ai-crt_${version}_android_universal.apk"
-            cp mobile/android/app/build/outputs/bundle/release/*.aab "dist/ai-crt_${version}_android_universal.aab"
+            cp mobile/android/app/build/outputs/apk/release/*.apk "dist/ai-crt-v${version}-android-universal.apk"
+            cp mobile/android/app/build/outputs/bundle/release/*.aab "dist/ai-crt-v${version}-android-universal.aab"
           else
             gradle "${gradle_args[@]}" assembleDebug
-            cp mobile/android/app/build/outputs/apk/debug/*.apk "dist/ai-crt_${version}_android_universal_debug.apk"
+            cp mobile/android/app/build/outputs/apk/debug/*.apk "dist/ai-crt-v${version}-android-universal-debug.apk"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -291,7 +322,7 @@ jobs:
             AICRT_GATEWAY_URL="$gateway" \
             CODE_SIGNING_ALLOWED=NO archive
           mkdir -p dist
-          (cd "$RUNNER_TEMP" && zip -qr "$GITHUB_WORKSPACE/dist/ai-crt_${version}_ios_unsigned.xcarchive.zip" AICrt.xcarchive)
+          (cd "$RUNNER_TEMP" && zip -qr "$GITHUB_WORKSPACE/dist/ai-crt-v${version}-ios-universal-unsigned.xcarchive.zip" AICrt.xcarchive)
       - uses: actions/upload-artifact@v4
         with:
           name: ios
@@ -312,11 +343,13 @@ jobs:
         run: |
           set -euo pipefail
           version="${RELEASE_TAG#v}"
-          mkdir -p dist/harmony/web
-          cp -R web/dist/. dist/harmony/web/
-          cp mobile/harmony/README.md dist/harmony/HARMONY.md
-          tar -C dist -czf "dist/ai-crt_${version}_harmony_pwa.tar.gz" harmony
-          rm -rf dist/harmony
+          stage="dist/ai-crt-v${version}-harmonyos-universal-pwa"
+          mkdir -p "$stage/web"
+          cp -R web/dist/. "$stage/web/"
+          cp mobile/harmony/README.md "$stage/HARMONY.md"
+          cp README.md LICENSE "$stage/"
+          tar -C dist -czf "dist/ai-crt-v${version}-harmonyos-universal-pwa.tar.gz" "ai-crt-v${version}-harmonyos-universal-pwa"
+          rm -rf "$stage"
       - uses: actions/upload-artifact@v4
         with:
           name: harmony
@@ -333,10 +366,17 @@ jobs:
           format: spdx-json
           output-file: sbom.spdx.json
           upload-artifact: false
+      - name: Name SBOM artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          mkdir -p dist
+          mv sbom.spdx.json "dist/ai-crt-v${version}-sbom.spdx.json"
       - uses: actions/upload-artifact@v4
         with:
           name: sbom
-          path: sbom.spdx.json
+          path: dist/ai-crt-v*-sbom.spdx.json
           if-no-files-found: error
 
   helm:
@@ -346,11 +386,19 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: v3.17.3
-      - run: helm package deploy/helm/ai-crt --destination dist
+      - name: Package Helm chart and raw Kubernetes manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          mkdir -p dist
+          helm package deploy/helm/ai-crt --destination dist
+          mv dist/ai-crt-*.tgz "dist/ai-crt-v${version}-kubernetes-universal-helm.tgz"
+          tar -C deploy -czf "dist/ai-crt-v${version}-kubernetes-universal-manifests.tar.gz" k8s
       - uses: actions/upload-artifact@v4
         with:
           name: helm-chart
-          path: dist/*.tgz
+          path: dist/ai-crt-v*-kubernetes-*
           if-no-files-found: error
 
   container:
@@ -367,20 +415,23 @@ jobs:
           path: docker-context/web
       - uses: actions/download-artifact@v4
         with:
-          name: linux_x86_64
+          name: linux-x86_64
           path: artifacts/x86_64
       - uses: actions/download-artifact@v4
         with:
-          name: linux_aarch64
+          name: linux-aarch64
           path: artifacts/aarch64
       - name: Assemble build context
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p docker-context/bin/amd64 docker-context/bin/arm64
-          cp "$(find artifacts/x86_64 -type f -name ai-crt | head -1)" docker-context/bin/amd64/ai-crt
-          cp "$(find artifacts/aarch64 -type f -name ai-crt | head -1)" docker-context/bin/arm64/ai-crt
-          chmod 0755 docker-context/bin/amd64/ai-crt docker-context/bin/arm64/ai-crt
+          for pair in "x86_64:amd64" "aarch64:arm64"; do
+            source="${pair%%:*}"; target="${pair##*:}"
+            cp "$(find "artifacts/$source" -type f -name ai-crt | head -1)" "docker-context/bin/$target/ai-crt"
+            cp "$(find "artifacts/$source" -type f -name ironrdp-agent | head -1)" "docker-context/bin/$target/ironrdp-agent"
+            chmod 0755 "docker-context/bin/$target/ai-crt" "docker-context/bin/$target/ironrdp-agent"
+          done
           ls -la docker-context/bin/amd64 docker-context/bin/arm64
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
@@ -402,6 +453,22 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/lucky95270/ai-crt
             org.opencontainers.image.version=${{ env.RELEASE_TAG }}
+      - name: Export docker load archives per architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            docker pull --platform "linux/${arch}" "ghcr.io/lucky95270/ai-crt:${RELEASE_TAG}"
+            docker save "ghcr.io/lucky95270/ai-crt:${RELEASE_TAG}" | gzip -c > "dist/ai-crt-v${version}-linux-${arch}-docker.tar.gz"
+          done
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: container-archives
+          path: dist/ai-crt-v*-linux-*-docker.tar.gz
+          if-no-files-found: error
 
   publish-release:
     runs-on: ubuntu-24.04
@@ -416,7 +483,7 @@ jobs:
           path: dist
           # Exclude buildx's internal `.dockerbuild` build-record artifact,
           # which is not a release asset and can fail to download.
-          pattern: "{web-pwa,linux_x86_64,linux_aarch64,windows_x86_64,windows_aarch64,macos-universal,android,ios,harmony,sbom,helm-chart}"
+          pattern: "{web-pwa,linux-x86_64,linux-aarch64,windows-x86_64,windows-aarch64,macos-universal,android,ios,harmony,sbom,helm-chart,container-archives}"
       - name: Flatten artifacts
         shell: bash
         run: |
@@ -471,5 +538,14 @@ jobs:
           if ! gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --repo "$GH_REPO" \
               --title "ai-crt ${RELEASE_TAG}" --generate-notes --verify-tag
+          else
+            # Remove assets from earlier naming schemes or retired targets so
+            # the release contains exactly the current artifact set.
+            for asset in $(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json assets -q '.assets[].name'); do
+              if [ ! -f "dist/$asset" ]; then
+                echo "Removing stale release asset: $asset"
+                gh release delete-asset "$RELEASE_TAG" "$asset" --repo "$GH_REPO" --yes || true
+              fi
+            done
           fi
           gh release upload "$RELEASE_TAG" dist/* --repo "$GH_REPO" --clobber

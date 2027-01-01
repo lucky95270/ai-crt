@@ -1,6 +1,6 @@
 # ai-crt
 
-`ai-crt` is an independent, clean-room remote terminal and file-transfer
+`ai-crt` is an independent, clean-room remote terminal, file-transfer and RDP
 platform written in Rust and TypeScript. The project targets native desktop and
 mobile shells, bare-metal binaries, browsers, OCI containers, Kubernetes, and
 Helm deployments.
@@ -10,10 +10,42 @@ excluded from Git and from every build artifact. `ai-crt` does not contain or
 execute its binaries, license-bypass components, trademarks, icons, fonts, or
 proprietary resources.
 
+## International availability
+
+`ai-crt` is built for worldwide use. The release pipeline publishes native
+packages for every major client platform and architecture so users in the
+world's largest population and technology markets can install and update the
+same product:
+
+- **Most populous countries** — India, China, the United States, Indonesia and
+  Pakistan: Linux `.deb`/`.rpm`/static tarballs (x86_64, aarch64), Windows
+  x86_64/aarch64, macOS universal, Android universal APK/AAB (all ABIs), iOS
+  xcarchive, HarmonyOS PWA, and browser access for any device.
+- **Leading technology markets** — the United States, China, Japan, Germany,
+  South Korea, India, the United Kingdom, Canada, France and Israel: multi-arch
+  container images (`linux/amd64`, `linux/arm64`), Helm chart and raw Kubernetes
+  manifests for cloud and on-premises clusters, systemd packages for enterprise
+  Linux, and a signed update feed (`latest.json`) for unattended upgrades.
+
+International standards applied to every artifact:
+
+- **Naming** — `ai-crt-v<version>-<platform>-<arch>[-<variant>].<extension>`
+  with a `v`-prefixed semantic version, explicit platform, architecture and
+  extension; all files are ASCII/UTF-8 safe for CI, mirrors and package
+  registries. See [`docs/deployment-packages.md`](docs/deployment-packages.md).
+- **Identifiers** — RFC 5646 language tags in desktop entries (`en`, `zh_CN`,
+  `hi_IN`, `es`, `id_ID`, `pt_BR`), BCP 47 `i18n` in the web client, UTF-8
+  throughout, Unicode-width-aware terminal rendering (CJK, Devanagari, Arabic
+  and emoji), and timezone-independent UTC timestamps in manifests.
+- **Integrity** — SHA-256 checksums (`SHA256SUMS`), SPDX SBOM, optional cosign
+  signatures, reproducible version/arch metadata and an auto-update feed.
+- **Portability** — static musl Linux binaries (no glibc floor), universal
+  macOS binaries, ABI-independent Android shell, standard OCI images and
+  Kubernetes/Helm packaging.
+
 ## Current milestone
 
-The repository currently contains a runnable foundation, not a finished
-SecureCRT/SecureFX feature-parity claim:
+The repository contains a runnable platform foundation:
 
 - Rust VT/ANSI terminal state machine with cursor controls, SGR color,
   alternate screen, scrollback, Unicode width, and resize handling.
@@ -24,26 +56,32 @@ SecureCRT/SecureFX feature-parity claim:
   `russh`.
 - SFTP directory browsing, metadata, temporary-file upload with rename, and
   bounded 64 MiB direct browser download/upload over the same SSH connection.
+- SCP file transfer (`ai-crt scp get/put`) and non-interactive SFTP CLI
+  (`ls`, `stat`, `mkdir`, `rm`, `mv`, `get`, `put`).
 - Basic RFC 854 Telnet with echo/SGA/NAWS/terminal-type negotiation, bounded
   subnegotiation parsing, and the same browser terminal pipeline.
+- RDP client integration through the bundled Apache-2.0 `ironrdp-agent 0.2.0`
+  engine (`ai-crt rdp …`), including `ai-crt rdp doctor`, clipboard text and
+  file transfer, and an RDPDR download directory.
 - Axum gateway with health/info APIs, authenticated WebSocket sessions, public
   bind protection, origin checks, atomic session-profile persistence with
-  import/export, and a local demo shell.
+  import/export, Prometheus `/metrics`, and a local demo shell.
 - Responsive Vue 3 + xterm.js browser terminal with strict or trust-on-first-use
   host-key policies, saved session profiles with import/export, pinned host-key
-  management, and no credential persistence.
-- CLI subcommands for saved-session and known-host management plus
-  non-interactive SFTP transfers (`ls`, `stat`, `mkdir`, `rm`, `mv`, `get`,
-  `put`) with persistent host-key verification and optional JSON output.
+  management, Quick connect URL parsing, an update banner, and no credential
+  persistence.
+- Desktop mode (`ai-crt desktop`) that serves the embedded web UI on loopback
+  and opens the system browser; launchers for Windows, macOS and Linux.
 - Installable PWA shell plus thin Android and iOS HTTPS WebView clients. The
   Android shell has no native libraries and therefore runs across ARM and x86
   Android ABIs.
-- Docker, Compose, multi-architecture Buildx/Bake, Helm, raw Kustomize,
-  systemd, GitHub Actions CI, and release scaffolding.
+- Docker, Compose, multi-architecture Buildx, Helm, raw Kustomize, systemd,
+  GitHub Actions CI, and release automation.
 
 The detailed gap matrix is in
-[`docs/feature-parity.md`](docs/feature-parity.md), and the production target
-architecture is in [`docs/architecture.md`](docs/architecture.md).
+[`docs/feature-parity.md`](docs/feature-parity.md), the production target
+architecture is in [`docs/architecture.md`](docs/architecture.md), and verified
+test evidence is in [`docs/verification/`](docs/verification/).
 
 ## Build locally
 
@@ -87,30 +125,40 @@ Open `http://127.0.0.1:5173`; Vite proxies `/api` to the Rust gateway.
 
 ### Command-line tools
 
-The same binary manages local state and performs non-interactive SFTP
-transfers. Saved profiles never contain passwords, private keys, or
-passphrases:
-
 ```bash
+ai-crt --version            # ai-crt v0.2.0
+ai-crt version              # ai-crt v0.2.0 protocol-v1
+
+# Desktop mode: loopback gateway + embedded web UI + default browser.
+ai-crt desktop
+ai-crt desktop --no-open --bind 127.0.0.1:9000
+
+# Saved profiles and pinned host keys (never store passwords/keys).
 ai-crt profiles --store data/profiles.json list
 ai-crt profiles --store data/profiles.json export > sessions.json
 ai-crt profiles --store data/profiles.json import sessions.json --replace
-
 ai-crt known-hosts --store data/known_hosts.json list
 ai-crt known-hosts --store data/known_hosts.json forget example.com --port 2222
 
-# The first connection must pin the host key with --accept-new or
-# --fingerprint SHA256:...; later commands reuse the stored pin.
+# SSH file transfer; the first connection pins the host key with --accept-new
+# or --fingerprint SHA256:... and later commands reuse the stored pin.
 AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops --accept-new ls /srv
 AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops put ./app.tar.gz /srv/app.tar.gz
 AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/report.csv ./report.csv
-
-# SCP transfers single regular files through the remote scp command.
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops put ./report.csv /srv/report.csv
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops get /srv/report.csv ./report.csv
 
+# RDP: every argument after `rdp` is forwarded to the bundled engine.
+ai-crt rdp doctor
+ai-crt rdp connect --server rdp.example.com:3389 -u ops -p "$RDP_PASSWORD" --no-prompt
+ai-crt rdp status
+ai-crt rdp screenshot screen.png
+ai-crt rdp clipboard-set --text "hello"
+ai-crt rdp disconnect
+
 # Compare the running version with a release update feed (latest.json).
 ai-crt update check --feed https://github.com/lucky95270/ai-crt/releases/latest/download/latest.json
+ai-crt update download --feed ./latest.json --output ./updates
 ```
 
 Use `--identity <private-key-file>` (with `AI_CRT_SSH_KEY_PASSPHRASE` when the
@@ -125,6 +173,21 @@ In the browser connect dialog, the **Quick connect** field accepts
 `ssh://user@host:port`, `sftp://user@host`, `telnet://host[:port]`,
 `user@host[:port]`, and `host[:port]` (bracketed IPv6 literals supported).
 URLs containing a password are rejected.
+
+### RDP engine
+
+`ai-crt rdp <subcommand>` forwards to `ironrdp-agent` (`0.2.0`), which ships
+next to `ai-crt` in every bundle (set `AI_CRT_RDP_AGENT` to override the path).
+`ai-crt rdp doctor [--json]` reports whether the engine is present and runnable.
+The engine stores its pinned RDP certificate fingerprints in the per-user
+`ironrdp-agent` configuration directory; untrusted certificates are rejected
+unless explicitly trusted with `ai-crt rdp cert trust <host:port> <sha256>`.
+
+Verified on 2027-01-01 against a local Windows RDP server with a temporary
+account — connect 0.86 s, input-to-frame 133–170 ms (average 142 ms), clipboard
+text both directions, remote→local file via the RDPDR download directory and
+local→remote file via clipboard file offer + Explorer paste (SHA-256 matched).
+Details and limitations: [`docs/verification/rdp-localhost-2027-01-01.md`](docs/verification/rdp-localhost-2027-01-01.md).
 
 ### Observability
 
@@ -157,20 +220,22 @@ SHA-256 and size:
 ### GitHub release pipeline
 
 Pushing a `v*` tag (or dispatching the `release` workflow with a tag) builds
-and publishes:
+and publishes (version `0.2.0` shown; see
+[`docs/deployment-packages.md`](docs/deployment-packages.md) for the full
+package matrix):
 
 | Target | Artifacts |
 | --- | --- |
-| Web client | `ai-crt_<ver>_web_pwa.tar.gz` (PWA bundle embedded in every binary) |
-| Linux x86_64 / aarch64 | `tar.gz` bundle, `.deb`, `.rpm` (systemd unit included) |
-| Windows x86_64 / aarch64 | `ai-crt_<ver>_windows_<arch>.zip` |
-| macOS | `ai-crt_<ver>_macos_universal.tar.gz` (x86_64 + arm64 via `lipo`) |
-| Android | universal APK (and AAB when release signing is configured) |
-| iOS | unsigned `xcarchive` zip |
-| HarmonyOS | `ai-crt_<ver>_harmony_pwa.tar.gz` (native HAP needs DevEco SDK) |
-| Containers | `ghcr.io/lucky95270/ai-crt:<tag>` and `:latest` (amd64 + arm64 manifest list) |
-| Helm / SBOM | `ai-crt-<ver>.tgz`, `sbom.spdx.json` |
-| Integrity | `SHA256SUMS`, `latest.json`, optional `SHA256SUMS.sig` / `.pem` |
+| Web client | `ai-crt-v0.2.0-web-universal-pwa.tar.gz` (PWA bundle embedded in every binary) |
+| Linux x86_64 / aarch64 | `ai-crt-v0.2.0-linux-<arch>.tar.gz`, `.deb`, `.rpm` (systemd unit, desktop entry, icons, `ironrdp-agent` included) |
+| Windows x86_64 / aarch64 | `ai-crt-v0.2.0-windows-<arch>.zip` (`ai-crt.exe`, `ironrdp-agent.exe`, web UI, launchers) |
+| macOS | `ai-crt-v0.2.0-macos-universal.tar.gz` (x86_64 + arm64 via `lipo`, universal engine) |
+| Android | `ai-crt-v0.2.0-android-universal.apk` / `.aab` (release-signed when keystore secrets are configured, otherwise `-debug.apk`) |
+| iOS | `ai-crt-v0.2.0-ios-universal-unsigned.xcarchive.zip` |
+| HarmonyOS | `ai-crt-v0.2.0-harmonyos-universal-pwa.tar.gz` (native HAP needs DevEco SDK) |
+| Containers | `ghcr.io/lucky95270/ai-crt:v0.2.0` and `:latest` (amd64 + arm64 manifest list), plus `ai-crt-v0.2.0-linux-amd64-docker.tar.gz` and `ai-crt-v0.2.0-linux-arm64-docker.tar.gz` for `docker load` |
+| Helm / Kubernetes | `ai-crt-v0.2.0-kubernetes-universal-helm.tgz`, `ai-crt-v0.2.0-kubernetes-universal-manifests.tar.gz` |
+| SBOM / integrity | `ai-crt-v0.2.0-sbom.spdx.json`, `SHA256SUMS`, `latest.json`, optional `SHA256SUMS.sig` / `.pem` |
 
 Consistent signing across releases:
 
@@ -186,15 +251,16 @@ Consistent signing across releases:
 ### Local release automation
 
 On Windows with the two configured WSL distributions, the local pipeline runs
-Web/Rust quality gates, builds Windows x64 and Linux x86_64/aarch64 packages
+Web/Rust quality gates, builds Windows x64 and Linux x86_64/aarch64 bundles
 (including `.deb`/`.rpm` when the tooling is installed), builds and exports the
-Linux amd64 Docker image, packages Helm, runs the WebSocket/Telnet/browser
-smoke suite, and writes `release-manifest.json`, `latest.json` plus
-`SHA256SUMS`. When JDK 17, Gradle 8.9, and Android SDK 35 are detected, it also
-builds the ABI-independent Android debug APK:
+Linux amd64 Docker image, packages Helm and raw Kubernetes manifests, runs the
+WebSocket/Telnet/host-key/browser smoke suite and `ai-crt rdp doctor`, and
+writes `release-manifest.json`, `latest.json` plus `SHA256SUMS`. When JDK 17,
+Gradle 8.9, and Android SDK 35 are detected, it also builds the
+ABI-independent Android debug APK:
 
 ```powershell
-.\tools\build-local.ps1 -Version 0.2.0-local
+.\tools\build-local.ps1 -Version 0.2.0 -RdpAgentExe .\path\to\ironrdp-agent.exe
 ```
 
 Available switches are `-SkipQuality`, `-SkipWindows`, `-SkipWsl`,
@@ -204,30 +270,79 @@ endpoint. The script replaces `dist\local` on each run and keeps local objects,
 logs, browser profiles, and scratch data under the ignored `target`/`data`
 directories.
 
-## Public deployments
+## Deployment modes
 
-The gateway refuses to bind a non-loopback address unless
-`AI_CRT_AUTH_TOKEN` is configured, or the explicit
-`--allow-insecure-public` development override is passed. Always terminate TLS
-before accepting SSH passwords or gateway tokens over untrusted networks.
+### Web mode (headless server for browsers on other machines)
+
+`ai-crt serve` is a headless server: it exposes an HTTP/WebSocket port and does
+not open a local GUI. Other machines use the browser as the client:
 
 ```bash
-export AI_CRT_AUTH_TOKEN="$(openssl rand -base64 48)"
-docker compose -f deploy/docker/compose.yaml up --build
+export AI_CRT_AUTH_TOKEN="$(openssl rand -base64 48)"   # required for non-loopback binds
+ai-crt serve --bind 0.0.0.0:8787 --web-root /usr/share/ai-crt/web
+# browse from any machine: http://<server-ip>:8787
 ```
 
-Helm:
+The gateway refuses to bind a non-loopback address unless `AI_CRT_AUTH_TOKEN`
+is configured, or the explicit `--allow-insecure-public` development override
+is passed. Always terminate TLS before accepting SSH passwords or gateway
+tokens over untrusted networks.
+
+Docker:
 
 ```bash
-helm upgrade --install ai-crt deploy/helm/ai-crt \
+docker run --rm -p 8787:8787 \
+  -e AI_CRT_AUTH_TOKEN="$AI_CRT_AUTH_TOKEN" \
+  ghcr.io/lucky95270/ai-crt:v0.2.0
+```
+
+Docker Compose (offline image archives: `docker load -i ai-crt-v0.2.0-linux-amd64-docker.tar.gz`):
+
+```bash
+AI_CRT_IMAGE=ghcr.io/lucky95270/ai-crt:v0.2.0 \
+AI_CRT_AUTH_TOKEN="$AI_CRT_AUTH_TOKEN" \
+docker compose -f deploy/docker/compose.yaml up -d
+```
+
+Helm (`ai-crt-v0.2.0-kubernetes-universal-helm.tgz`):
+
+```bash
+helm upgrade --install ai-crt ai-crt-v0.2.0-kubernetes-universal-helm.tgz \
   --namespace ai-crt --create-namespace \
   --set auth.token="$AI_CRT_AUTH_TOKEN"
 ```
 
+Raw Kubernetes manifests (`ai-crt-v0.2.0-kubernetes-universal-manifests.tar.gz`
+or `deploy/k8s/base`):
+
+```bash
+kubectl create namespace ai-crt
+kubectl -n ai-crt create secret generic ai-crt-auth --from-literal=token="$AI_CRT_AUTH_TOKEN"
+kubectl -n ai-crt apply -k deploy/k8s/base
+```
+
+### Desktop mode
+
+`ai-crt desktop` (or the packaged launchers `ai-crt-desktop.cmd`,
+`AI CRT.command`, `desktop/start-ai-crt.sh`, `ai-crt.desktop`) binds the gateway
+to a free loopback port, locates the bundled `web/` directory from the install
+layout, and opens the system browser. Linux packages install a systemd unit
+(`ai-crt.service`, `DynamicUser=yes`, loopback by default) and an `/etc/ai-crt/ai-crt.env`
+configuration file.
+
+### WSL fleet verification
+
+All WSL subsystems and their fixed dual-stack addresses were verified with
+`ai-crt v0.2.0` (gateway WebSocket terminal + SFTP + host-key pinning, and CLI
+`scp`/`sftp` over IPv4 and IPv6): `wsl-node11` `10.200.0.11` / `fd00:200::11`,
+`wsl-node12` `10.200.0.12` / `fd00:200::12`, `wsl-node13` `10.200.0.13` /
+`fd00:200::13` (aarch64 emulated); `docker-desktop` is not a node. Full table
+and results: [`docs/verification/wsl-fleet-2027-01-01.md`](docs/verification/wsl-fleet-2027-01-01.md).
+
 ## Workspace
 
 ```text
-apps/ai-crt/               production binary and CLI
+apps/ai-crt/               production binary and CLI (serve, desktop, rdp, sftp, scp, update)
 crates/ai-crt-terminal/    VT/ANSI screen state machine
 crates/ai-crt-protocol/    versioned wire types
 crates/ai-crt-store/       atomic profiles and persistent known-host store
@@ -240,8 +355,9 @@ web/                       Vue 3 + xterm.js client
 mobile/android/            ABI-independent native WebView shell
 mobile/harmony/            HarmonyOS PWA path and native HAP boundary
 mobile/ios/                WKWebView shell and XcodeGen specification
-deploy/                    Docker, Helm, Kubernetes, systemd
-docs/                      architecture, feature parity, release design
+deploy/                    Docker, Helm, Kubernetes, systemd, desktop launchers
+docs/                      architecture, feature parity, release design, verification
+tools/                     release manifest, smoke tests, local pipeline
 ```
 
 ## Security and legal boundary
@@ -249,6 +365,7 @@ docs/                      architecture, feature parity, release design
 - Never commit passwords, private keys, session tokens, browser cookies, or
   activation material.
 - Host-key verification is mandatory in strict mode; trust-on-first-use must
-  be an explicit user decision.
+  be an explicit user decision. RDP server certificates must be explicitly
+  trusted by SHA-256 fingerprint.
 - The project is licensed under Apache-2.0. Clean-room interoperability does
   not authorize copying third-party copyrighted assets or trademarks.
