@@ -1,4 +1,5 @@
 import java.net.URI
+import org.gradle.api.tasks.Sync
 
 plugins {
     id("com.android.application")
@@ -90,6 +91,23 @@ android {
         }
     }
 
+    // Bundle the full web UI (web/dist) into the APK as assets/web so every
+    // install contains a complete client and works offline with the embedded
+    // Rust gateway packaged in jniLibs/<abi>/libaicrt.so.
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(layout.buildDirectory.dir("generated/aicrtAssets"))
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // Extract libaicrt.so into nativeLibraryDir so the app can execute
+            // the embedded gateway binary as a native process.
+            useLegacyPackaging = true
+        }
+    }
+
     buildFeatures {
         buildConfig = true
     }
@@ -103,4 +121,19 @@ android {
         abortOnError = true
         checkReleaseBuilds = true
     }
+}
+
+// Copy the built web client into generated assets before assets are merged.
+val webDistDir = rootProject.layout.projectDirectory.dir("../../web/dist")
+val syncWebAssets by tasks.registering(Sync::class) {
+    doFirst {
+        require(File(webDistDir.asFile, "index.html").isFile) {
+            "web/dist is missing; build the web client first (cd web && npm run build)"
+        }
+    }
+    from(webDistDir)
+    into(layout.buildDirectory.dir("generated/aicrtAssets/web"))
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(syncWebAssets)
 }

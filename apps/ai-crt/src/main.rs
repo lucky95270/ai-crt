@@ -1,3 +1,4 @@
+mod config;
 mod desktop;
 mod known_hosts;
 mod profiles;
@@ -29,8 +30,13 @@ struct Cli {
 enum Command {
     /// Run the HTTP/WebSocket gateway and optional embedded web root.
     Serve {
-        #[arg(long, env = "AI_CRT_BIND", default_value = "127.0.0.1:8787")]
-        bind: SocketAddr,
+        /// Listen address; defaults to 127.0.0.1:<port>.
+        #[arg(long, env = "AI_CRT_BIND")]
+        bind: Option<SocketAddr>,
+        /// Port for the default loopback bind (default 8787, or 0.0.0.0 inside
+        /// the container image via AI_CRT_BIND).
+        #[arg(long, env = "AI_CRT_PORT")]
+        port: Option<u16>,
         #[arg(long, env = "AI_CRT_WEB_ROOT", default_value = "web/dist")]
         web_root: PathBuf,
         #[arg(
@@ -55,15 +61,27 @@ enum Command {
         update_feed: Option<String>,
     },
     /// Start the gateway on loopback and open the browser UI (desktop mode).
+    ///
+    /// Running `ai-crt` without any arguments (for example by double-clicking
+    /// `ai-crt.exe`) uses the saved configuration (`ai-crt config show`).
     Desktop {
-        #[arg(long, env = "AI_CRT_BIND", default_value = "127.0.0.1:8787")]
-        bind: SocketAddr,
+        /// Full listen address; overrides --port and the saved configuration.
+        #[arg(long, env = "AI_CRT_BIND")]
+        bind: Option<SocketAddr>,
+        /// Loopback port for the embedded web service (overrides web.port).
+        #[arg(long, env = "AI_CRT_PORT")]
+        port: Option<u16>,
         /// Directory containing index.html; auto-detected from the install layout when omitted.
         #[arg(long)]
         web_root: Option<PathBuf>,
         /// Do not launch the system browser automatically.
         #[arg(long)]
         no_open: bool,
+    },
+    /// Show or change saved client settings (web service enabled/disabled, port).
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
     },
     /// Print build and protocol information.
     Version,
@@ -270,6 +288,19 @@ enum ScpActionArgs {
     Put { local: PathBuf, remote: String },
 }
 
+#[derive(Debug, Subcommand)]
+enum ConfigAction {
+    /// Print the effective configuration.
+    Show {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the configuration file path.
+    Path,
+    /// Change a setting: web.enabled <true|false>, web.port <1-65535>.
+    Set { key: String, value: String },
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -279,10 +310,17 @@ async fn main() -> anyhow::Result<()> {
         .compact()
         .init();
 
+    // Double-clicking the binary (Windows Explorer, macOS Finder, a Linux file
+    // manager) starts it without arguments: launch the desktop client.
+    if std::env::args_os().len() == 1 {
+        return desktop::run_default().await;
+    }
+
     let cli = Cli::parse();
     match cli.command {
         Command::Serve {
             bind,
+            port,
             web_root,
             profile_store,
             known_hosts,
@@ -297,6 +335,9 @@ async fn main() -> anyhow::Result<()> {
                     "http://127.0.0.1:5173".to_owned(),
                 ];
             }
+            let bind = bind.unwrap_or_else(|| {
+                SocketAddr::from(([127, 0, 0, 1], port.unwrap_or(config::DEFAULT_WEB_PORT)))
+            });
             ai_crt_server::run(ai_crt_server::ServerConfig {
                 bind,
                 auth_token,
@@ -311,16 +352,24 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Desktop {
             bind,
+            port,
             web_root,
             no_open,
         } => {
+            let (bind, strict_bind) = resolve_desktop_bind(bind, port)?;
             desktop::run(desktop::DesktopOptions {
                 bind,
+                strict_bind,
                 web_root,
                 no_open,
             })
             .await
         }
+        Command::Config { action } => match action {
+            ConfigAction::Show { json } => config::show(json),
+            ConfigAction::Set { key, value } => config::set(&key, &value),
+            ConfigAction::Path => config::print_path(),
+        },
         Command::Version => {
             println!(
                 "ai-crt v{} protocol-v{}",
@@ -390,6 +439,34 @@ async fn main() -> anyhow::Result<()> {
             RdpAction::External(args) => std::process::exit(rdp::passthrough(&args)?),
         },
     }
+}
+
+/// Resolve the loopback bind address for `ai-crt desktop`.
+///
+/// Precedence: explicit `--bind`, explicit `--port`, then the saved
+/// configuration (`web.enabled` / `web.port`). Explicit values are strict: a
+/// busy port is reported instead of silently moving to another port.
+fn resolve_desktop_bind(
+    bind: Option<SocketAddr>,
+    port: Option<u16>,
+) -> anyhow::Result<(SocketAddr, bool)> {
+    if let Some(bind) = bind {
+        return Ok((bind, true));
+    }
+    if let Some(port) = port {
+        if port == 0 {
+            anyhow::bail!("--port must be between 1 and 65535");
+        }
+        return Ok((SocketAddr::from(([127, 0, 0, 1], port)), true));
+    }
+    let config = config::load()?;
+    if !config.web.enabled {
+        anyhow::bail!(
+            "the embedded web service is disabled in {}; enable it with `ai-crt config set web.enabled true` or pass --port <port>",
+            config::config_path()?.display()
+        );
+    }
+    Ok((config.web_bind(), false))
 }
 
 fn update_check(feed: &str, json: bool) -> anyhow::Result<()> {
@@ -609,5 +686,53 @@ mod tests {
                 action: RdpAction::Doctor { json: true }
             }
         ));
+
+        let cli = Cli::try_parse_from(["ai-crt", "desktop", "--port", "9000"])
+            .expect("parse desktop port");
+        assert!(matches!(
+            cli.command,
+            Command::Desktop {
+                bind: None,
+                port: Some(9000),
+                no_open: false,
+                ..
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["ai-crt", "serve", "--port", "9001"]).expect("parse serve");
+        assert!(matches!(
+            cli.command,
+            Command::Serve {
+                bind: None,
+                port: Some(9001),
+                ..
+            }
+        ));
+
+        let cli = Cli::try_parse_from(["ai-crt", "config", "set", "web.port", "9123"])
+            .expect("parse config set");
+        match cli.command {
+            Command::Config {
+                action: ConfigAction::Set { key, value },
+            } => {
+                assert_eq!(key, "web.port");
+                assert_eq!(value, "9123");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn desktop_bind_precedence_and_strictness() {
+        let explicit: SocketAddr = "127.0.0.1:7000".parse().unwrap();
+        assert_eq!(
+            resolve_desktop_bind(Some(explicit), Some(9000)).unwrap(),
+            (explicit, true)
+        );
+        assert_eq!(
+            resolve_desktop_bind(None, Some(9000)).unwrap(),
+            ("127.0.0.1:9000".parse().unwrap(), true)
+        );
+        assert!(resolve_desktop_bind(None, Some(0)).is_err());
     }
 }

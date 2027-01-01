@@ -1,3 +1,19 @@
 <resources>
     <string name="app_name">AI CRT</string>
+    <string name="settings_title">AI CRT v%1$s 设置</string>
+    <string name="settings_intro">AI CRT 是完整的内置远程终端客户端：内置 Rust 网关与 Web 界面在本机运行，可连接 SSH/SFTP/Telnet 主机。可随时开启或关闭内置 Web 服务，并指定监听端口。</string>
+    <string name="enable_service">启用内置 Web 服务（关闭后不启动本地服务）</string>
+    <string name="port_label">Web 端口（1024–65535）</string>
+    <string name="port_hint">8787</string>
+    <string name="port_note">服务仅监听 127.0.0.1，不对局域网或互联网开放；修改端口后需重新启动服务。</string>
+    <string name="status_ready">服务已开启，正在加载界面…</string>
+    <string name="service_disabled">内置 Web 服务已关闭。开启开关并点击“保存并启动”即可使用。</string>
+    <string name="service_failed">服务启动失败，请查看下方提示。</string>
+    <string name="save_and_start">保存并启动</string>
+    <string name="stop_service">停止服务</string>
+    <string name="port_range_error">端口必须是 1024–65535 之间的整数</string>
+    <string name="engine_missing">此安装包未包含 %1$s 架构的内置引擎（libaicrt.so），请安装包含该架构的完整 APK。</string>
+    <string name="engine_start_failed">无法启动内置引擎：%1$s</string>
+    <string name="engine_exited">内置引擎异常退出：%1$s</string>
+    <string name="engine_timeout">内置引擎在端口 %1$d 上启动超时：%2$s</string>
 </resources>

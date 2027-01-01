@@ -371,6 +371,63 @@ if (-not $SkipAndroid) {
             Select-Object -First 1 -ExpandProperty FullName
     }
     if ($androidSdk -and $jdkHome -and $gradleExe) {
+        Write-Step "Build embedded gateway binaries for Android ABIs"
+        $ndkRoot = Join-Path $androidSdk "ndk"
+        $ndkHome = if ($env:ANDROID_NDK_HOME -and (Test-Path -LiteralPath $env:ANDROID_NDK_HOME)) {
+            $env:ANDROID_NDK_HOME
+        } elseif (Test-Path -LiteralPath $ndkRoot) {
+            Get-ChildItem -LiteralPath $ndkRoot -Directory | Sort-Object Name | Select-Object -Last 1 -ExpandProperty FullName
+        } else {
+            $null
+        }
+        if ($ndkHome) {
+            $env:ANDROID_NDK_HOME = $ndkHome
+            $cargoNdk = Join-Path $HOME ".cargo\bin\cargo-ndk.exe"
+            if (-not (Test-Path -LiteralPath $cargoNdk)) {
+                Push-Location $root
+                try {
+                    & cargo install cargo-ndk --locked
+                    if ($LASTEXITCODE -ne 0) { throw "cargo-ndk install failed" }
+                } finally {
+                    Pop-Location
+                }
+            }
+            & rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android | Out-Null
+            $jniRoot = Join-Path $root "mobile\android\app\src\main\jniLibs"
+            if (Test-Path -LiteralPath $jniRoot) { Remove-Item -LiteralPath $jniRoot -Recurse -Force }
+            Push-Location $root
+            $previousTargetDir = $env:CARGO_TARGET_DIR
+            # Keep object files on an ASCII-only path: ld.lld on Windows cannot
+            # open object paths containing non-ASCII (CJK) characters.
+            $env:CARGO_TARGET_DIR = if (Test-Path -LiteralPath "F:\") { "F:\ai-crt-android-target" } else { Join-Path $env:TEMP "ai-crt-android-target" }
+            try {
+                # cargo-ndk exits non-zero after a successful build because the
+                # crate produces a binary, not a cdylib; the binaries are
+                # verified and copied explicitly below.
+                & cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 build --locked --release -p ai-crt
+                $androidAbiTriples = [ordered]@{
+                    "arm64-v8a"   = "aarch64-linux-android"
+                    "armeabi-v7a" = "armv7-linux-androideabi"
+                    "x86_64"      = "x86_64-linux-android"
+                    "x86"         = "i686-linux-android"
+                }
+                foreach ($abi in $androidAbiTriples.Keys) {
+                    $triple = $androidAbiTriples[$abi]
+                    $src = Join-Path $env:CARGO_TARGET_DIR "$triple\release\ai-crt"
+                    if (-not (Test-Path -LiteralPath $src)) {
+                        throw "Android embedded gateway build failed for $abi ($src missing)"
+                    }
+                    $dir = Join-Path $jniRoot $abi
+                    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+                    Copy-Item -LiteralPath $src -Destination (Join-Path $dir "libaicrt.so") -Force
+                }
+            } finally {
+                $env:CARGO_TARGET_DIR = $previousTargetDir
+                Pop-Location
+            }
+        } else {
+            Write-Warning "Android NDK was not found; APK will not contain the embedded gateway (libaicrt.so)"
+        }
         Write-Step "Build Android debug APK"
         $previousJavaHome = $env:JAVA_HOME
         $previousAndroidHome = $env:ANDROID_HOME
@@ -430,6 +487,23 @@ if (-not $SkipAndroid) {
                 if ($dexPackages -notmatch "io\.aicrt\.app\.MainActivity" -or
                     $dexPackages -notmatch "io\.aicrt\.app\.AndroidDownloadBridge") {
                     throw "Android APK is missing required Kotlin classes"
+                }
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                $zip = [IO.Compression.ZipFile]::OpenRead($verifyApk)
+                try {
+                    $entryNames = @($zip.Entries | ForEach-Object { $_.FullName })
+                    if ($entryNames -notcontains "assets/web/index.html") {
+                        throw "Android APK is missing the bundled web UI (assets/web/index.html)"
+                    }
+                    foreach ($abi in @("arm64-v8a", "armeabi-v7a", "x86_64", "x86")) {
+                        if ($entryNames -notcontains "lib/$abi/libaicrt.so") {
+                            throw "Android APK is missing the embedded gateway for $abi (lib/$abi/libaicrt.so)"
+                        }
+                    }
+                    $webCount = @($entryNames | Where-Object { $_ -like "assets/web/*" }).Count
+                    Write-Host "APK contains $webCount web assets and 4 embedded gateway binaries"
+                } finally {
+                    $zip.Dispose()
                 }
             } finally {
                 $env:JAVA_HOME = $oldJavaHome

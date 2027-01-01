@@ -252,6 +252,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    needs: web
     runs-on: ubuntu-24.04
     env:
       KEYSTORE_BASE64: ${{ secrets.AI_CRT_ANDROID_KEYSTORE_BASE64 }}
@@ -264,10 +265,47 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           # Avoid the removed `tools` package in the action's default list.
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;29.0.14206865"
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.101.0
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-gateway
+      - name: Build embedded gateway (libaicrt.so) for every Android ABI
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="${ANDROID_NDK_LATEST_HOME:-$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}"/ndk/* | sort -V | tail -1)}"
+          echo "Using NDK: $ndk"
+          export ANDROID_NDK_HOME="$ndk"
+          cargo install cargo-ndk --locked
+          # cargo-ndk exits non-zero after a successful build because ai-crt is
+          # a binary crate, not a cdylib; verify and install the built binaries
+          # explicitly below.
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 \
+            build --locked --release -p ai-crt || true
+          declare -A abi_triples=(
+            [arm64-v8a]=aarch64-linux-android
+            [armeabi-v7a]=armv7-linux-androideabi
+            [x86_64]=x86_64-linux-android
+            [x86]=i686-linux-android
+          )
+          for abi in "${!abi_triples[@]}"; do
+            src="target/${abi_triples[$abi]}/release/ai-crt"
+            test -f "$src"
+            install -D -m 0755 "$src" "mobile/android/app/src/main/jniLibs/$abi/libaicrt.so"
+          done
+          file mobile/android/app/src/main/jniLibs/*/libaicrt.so
+          ls -la mobile/android/app/src/main/jniLibs/*/libaicrt.so
       - name: Decode Android signing material
         if: env.KEYSTORE_BASE64 != ''
         shell: bash
@@ -310,9 +348,22 @@ jobs:
           if-no-files-found: error
 
   ios:
+    needs: web
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Bundle web UI into the iOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf mobile/ios/AICrt/web
+          mkdir -p mobile/ios/AICrt/web
+          cp -R web/dist/. mobile/ios/AICrt/web/
+          ls -la mobile/ios/AICrt/web | head
       - run: brew install xcodegen
       - working-directory: mobile/ios
         run: xcodegen generate

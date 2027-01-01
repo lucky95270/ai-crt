@@ -40,13 +40,20 @@ convention is consumed by `latest.json` (`tools/release-manifest.mjs`).
 | Windows | x86_64 | `ai-crt-v0.2.0-windows-x86_64.zip` | `ai-crt.exe`, `ironrdp-agent.exe`, `web/`, `ai-crt-desktop.cmd`, `ai-crt-serve.cmd`, `README.md`, `LICENSE` |
 | Windows | aarch64 | `ai-crt-v0.2.0-windows-aarch64.zip` | Windows on ARM bundle (same contents) |
 | macOS | universal (x86_64 + arm64) | `ai-crt-v0.2.0-macos-universal.tar.gz` | universal `ai-crt`, universal `ironrdp-agent`, `web/`, `AI CRT.command`, `start-ai-crt.sh` |
-| Android | universal (all ABIs) | `ai-crt-v0.2.0-android-universal.apk` and `.aab` | release-signed when keystore secrets are configured, otherwise `ai-crt-v0.2.0-android-universal-debug.apk` |
-| iOS | universal | `ai-crt-v0.2.0-ios-universal-unsigned.xcarchive.zip` | unsigned Xcode archive (sign with your Apple team) |
+| Android | universal (arm64-v8a, armeabi-v7a, x86_64, x86) | `ai-crt-v0.2.0-android-universal.apk` and `.aab` | complete app: bundled web UI (`assets/web/`) + embedded Rust gateway for all four ABIs (`lib/<abi>/libaicrt.so`, ~14 MB APK); in-app ⚙ settings enable/disable the embedded service and set the web port; release-signed when keystore secrets are configured, otherwise `ai-crt-v0.2.0-android-universal-debug.apk` |
+| iOS | universal | `ai-crt-v0.2.0-ios-universal-unsigned.xcarchive.zip` | complete web UI bundled in the app (`web/`), in-app ⚙ settings enable/disable the gateway connection and set host/port, bundled offline UI fallback; unsigned Xcode archive (sign with your Apple team) |
 | HarmonyOS | universal | `ai-crt-v0.2.0-harmonyos-universal-pwa.tar.gz` | PWA bundle plus `HARMONY.md` for DevEco packaging |
 | Web (PWA) | universal | `ai-crt-v0.2.0-web-universal-pwa.tar.gz` | static web client (`index.html`, assets, `manifest.webmanifest`, `sw.js`) |
 | Update feed | any | `ai-crt-v0.2.0-sbom.spdx.json` | SPDX software bill of materials |
 
 Package notes:
+
+- Windows desktop: extract the zip and double-click `ai-crt.exe` (no
+  arguments) — it starts the desktop client using the saved configuration
+  (`ai-crt config show`) and opens the default browser; `ai-crt-desktop.cmd`
+  does the same. Set the web port with `ai-crt config set web.port 8787` or
+  `ai-crt desktop --port 8787`; disable auto-start with
+  `ai-crt config set web.enabled false`.
 
 - `.deb` declares `Depends: ca-certificates, curl`. On Debian/Ubuntu install
   with `sudo apt install ./ai-crt-v0.2.0-linux-x86_64.deb`; on RHEL-family
