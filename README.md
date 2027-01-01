@@ -168,6 +168,9 @@ AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/repor
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops put ./report.csv /srv/report.csv
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops get /srv/report.csv ./report.csv
 
+# Raw SSH session logging: one log file per session under --log-dir.
+ai-crt serve --bind 127.0.0.1:8787 --web-root /usr/share/ai-crt/web --log-dir /var/log/ai-crt
+
 # One-way SFTP directory sync (only missing/changed files; --delete removes extras).
 ai-crt sync --host example.com --user ops --accept-new --direction upload \
   --local ./site --remote /srv/www

@@ -38,6 +38,7 @@ pub struct AppState {
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) update_feed: Option<Arc<str>>,
     pub(crate) update_cache: Arc<Mutex<Option<update::CachedUpdate>>>,
+    pub(crate) log_dir: Option<Arc<PathBuf>>,
 }
 
 #[derive(Clone)]
@@ -50,6 +51,8 @@ pub struct ServerConfig {
     pub profile_store_path: PathBuf,
     pub known_hosts_path: PathBuf,
     pub update_feed: Option<String>,
+    /// Directory that receives raw SSH terminal output logs (one file per session).
+    pub log_dir: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for ServerConfig {
@@ -67,6 +70,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("profile_store_path", &self.profile_store_path)
             .field("known_hosts_path", &self.known_hosts_path)
             .field("update_feed", &self.update_feed)
+            .field("log_dir", &self.log_dir)
             .finish()
     }
 }
@@ -110,6 +114,7 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         metrics: Arc::new(Metrics::default()),
         update_feed: config.update_feed.map(Arc::<str>::from),
         update_cache: Arc::new(Mutex::new(None)),
+        log_dir: config.log_dir.map(Arc::new),
     };
 
     let mut router = Router::new()
@@ -284,6 +289,7 @@ mod tests {
             profile_store_path: PathBuf::from("data/profiles.json"),
             known_hosts_path: PathBuf::from("data/known_hosts.json"),
             update_feed: None,
+            log_dir: None,
         };
         let debug = format!("{config:?}");
         assert!(debug.contains("<redacted>"));

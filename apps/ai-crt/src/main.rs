@@ -63,6 +63,9 @@ enum Command {
         allowed_origin: Vec<String>,
         #[arg(long, env = "AI_CRT_UPDATE_FEED")]
         update_feed: Option<String>,
+        /// Directory for raw SSH terminal session logs (disabled when unset).
+        #[arg(long, env = "AI_CRT_LOG_DIR")]
+        log_dir: Option<PathBuf>,
     },
     /// Start the gateway on loopback and open the browser UI (desktop mode).
     ///
@@ -415,6 +418,7 @@ async fn main() -> anyhow::Result<()> {
             allow_insecure_public,
             mut allowed_origin,
             update_feed,
+            log_dir,
         } => {
             if allowed_origin.is_empty() {
                 allowed_origin = vec![
@@ -434,6 +438,7 @@ async fn main() -> anyhow::Result<()> {
                 profile_store_path: profile_store,
                 known_hosts_path: known_hosts,
                 update_feed,
+                log_dir,
             })
             .await
         }

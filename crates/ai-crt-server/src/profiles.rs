@@ -201,6 +201,7 @@ mod tests {
     #[test]
     fn bearer_and_header_tokens_are_accepted() {
         let state = AppState {
+            log_dir: None,
             auth_token: Some(std::sync::Arc::from("token-123")),
             allowed_origins: std::sync::Arc::new(Vec::new()),
             profile_store: std::sync::Arc::new(std::sync::Mutex::new(
@@ -239,6 +240,7 @@ mod tests {
             Uuid::new_v4().simple()
         ));
         let state = AppState {
+            log_dir: None,
             auth_token: None,
             allowed_origins: std::sync::Arc::new(Vec::new()),
             profile_store: std::sync::Arc::new(std::sync::Mutex::new(

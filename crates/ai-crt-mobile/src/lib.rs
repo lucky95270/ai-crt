@@ -125,6 +125,7 @@ fn start(port: u16, web_root: *const c_char, data_dir: *const c_char) -> Result<
         profile_store_path: data_dir.join("profiles.json"),
         known_hosts_path: data_dir.join("known_hosts.json"),
         update_feed: None,
+        log_dir: None,
     };
     runtime.spawn(async move {
         if let Err(error) = run(config).await {

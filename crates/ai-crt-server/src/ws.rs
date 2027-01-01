@@ -300,6 +300,16 @@ async fn handle_ssh(mut socket: WebSocket, mut request: ConnectRequest, state: A
     );
     let mut output_seq = 0_u32;
     let mut connection_closed = false;
+    let session_log: Option<Arc<std::sync::Mutex<std::fs::File>>> = match state.log_dir.as_deref() {
+        Some(dir) => match open_session_log(dir, "ssh", &request.host, request.port) {
+            Ok(file) => Some(Arc::new(std::sync::Mutex::new(file))),
+            Err(error) => {
+                tracing::warn!(%error, "failed to open session log");
+                None
+            }
+        },
+        None => None,
+    };
 
     loop {
         tokio::select! {
@@ -473,6 +483,13 @@ async fn handle_ssh(mut socket: WebSocket, mut request: ConnectRequest, state: A
                 match event {
                     Some(TerminalEvent::Data(data)) | Some(TerminalEvent::ExtendedData { data, .. }) if !data.is_empty() => {
                         state.metrics.add_output_bytes(data.len());
+                        if let Some(log) = &session_log {
+                            if let Ok(mut file) = log.lock() {
+                                use std::io::Write;
+                                let _ = file.write_all(&data);
+                                let _ = file.flush();
+                            }
+                        }
                         let frame = Frame::new(FrameKind::PtyOutput, output_seq, Bytes::from(data));
                         if send_sink_frame(&mut sink, &frame).await.is_err() {
                             break;
@@ -1015,6 +1032,37 @@ fn validate_telnet_request(request: &ConnectRequest) -> Result<(), &'static str>
     Ok(())
 }
 
+/// Open a new session log file `<dir>/session-<millis>-<protocol>-<host>-<port>.log`.
+fn open_session_log(
+    dir: &std::path::Path,
+    protocol: &str,
+    host: &str,
+    port: u16,
+) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    let safe_host: String = host
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ':') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!(
+        "session-{millis}-{protocol}-{safe_host}-{port}.log"
+    ));
+    std::fs::OpenOptions::new()
+        .create_new(true)
+        .append(true)
+        .open(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1156,6 +1204,7 @@ mod tests {
     #[tokio::test]
     async fn known_host_store_records_keys_and_detects_changes() {
         let state = AppState {
+            log_dir: None,
             auth_token: None,
             allowed_origins: std::sync::Arc::new(Vec::new()),
             profile_store: std::sync::Arc::new(std::sync::Mutex::new(

@@ -88,6 +88,7 @@ mod tests {
             metrics: Arc::new(crate::metrics::Metrics::default()),
             update_feed: feed.map(Arc::<str>::from),
             update_cache: Arc::new(Mutex::new(None)),
+            log_dir: None,
         }
     }
 

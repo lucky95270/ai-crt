@@ -43,7 +43,7 @@ milestones for a clean-room Rust rewrite with web/mobile parity.
 | Sessions | Session manager (tree, folders), saved sessions, import/export, quick connect, tabs/tiles, multi-session send, command window, scratchpad | Saved profiles + known hosts + quick connect + single/multi-tab terminal UI; session tree, command window, scratchpad, tile layout pending |
 | Automation | Script runtime (was VBScript/Python) | Planned: sandboxed Rust/Lua/WASM scripting API; not started |
 | Tunnels/proxies | Local/remote/dynamic forwarding, ProxyJump/bastion, HTTP/SOCKS proxy, agent forwarding | Local TCP forwarding, remote forwarding, dynamic SOCKS5 proxy and ProxyJump chains implemented (`ai-crt forward --local/--dynamic/--remote`, `--jump`, verified end-to-end against WSL nodes); HTTP/SOCKS proxy and agent forwarding pending |
-| Logging/printing/themes | Raw/annotated logs, replay, printable output, color schemes | Logging/replay/themes pending |
+| Logging/printing/themes | Raw/annotated logs, replay, printable output, color schemes | Raw SSH session logging to per-session files (`--log-dir` / `AI_CRT_LOG_DIR`) done; annotated logs, replay, telnet logging, printing and themes pending |
 | Desktop app | Native window app, settings | `AI CRT.exe` (Windows, WebView2) / `ai-crt-gui` (macOS, WKWebView) native window app added; Linux uses browser desktop mode |
 | Web client | Browser terminal + SFTP + session management + RDP via web, low latency, token auth, PWA | Done (WebSocket binary protocol, xterm.js UI, PWA, auth token, update banner) |
 | Mobile apps | Complete standalone apps with enable/disable + port settings | Android: embedded gateway (4 ABIs) + bundled web UI (14.5 MB APK). iOS: in-process gateway static library + bundled web UI + settings |

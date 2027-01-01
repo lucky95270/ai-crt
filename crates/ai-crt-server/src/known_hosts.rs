@@ -85,6 +85,7 @@ mod tests {
 
     fn test_state() -> AppState {
         AppState {
+            log_dir: None,
             auth_token: None,
             allowed_origins: std::sync::Arc::new(Vec::new()),
             profile_store: std::sync::Arc::new(std::sync::Mutex::new(
