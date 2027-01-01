@@ -76,7 +76,7 @@
 | --- | --- | --- | --- |
 | SFTP | 浏览、上传、下载、删除、重命名、权限、符号链接和断点续传 | P0 | OpenSSH SFTP 互操作套件 |
 | SCP | legacy 与 SFTP-mode SCP；路径转义和危险路径保护 | P0 | OpenSSH 交互与错误注入测试 |
-| FTP/FTPS | 主动/被动模式、TLS 显式/隐式、证书策略 | P1 | 多服务端互操作测试 |
+| FTP/FTPS | 明文 FTP 已实现（`ai-crt ftp`：被动 EPSV/PASV，ls/stat/get/put/mkdir/rm/mv/json，已对本地 pyftpdlib 端到端实测）；FTPS（显式/隐式 TLS）、主动模式待实现 | P1 | 多服务端互操作测试 |
 | HTTP/HTTPS | 下载、受控上传、重定向、代理、认证与限速 | P1 | 标准服务器与错误状态测试 |
 | WebDAV | PROPFIND、GET/PUT、MKCOL、MOVE、COPY、锁策略 | P1 | 主流 WebDAV 服务端测试 |
 | S3 | 自定义 endpoint、region、分片上传、对象列表和预签名策略 | P1 | MinIO 与 S3 兼容服务测试 |

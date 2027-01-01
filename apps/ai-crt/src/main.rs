@@ -1,6 +1,7 @@
 mod config;
 mod desktop;
 mod forward;
+mod ftp;
 mod known_hosts;
 mod profiles;
 mod rdp;
@@ -143,6 +144,21 @@ enum Command {
         /// Stop forwarding after this many seconds (default: run until Ctrl+C).
         #[arg(long)]
         exit_after: Option<u64>,
+    },
+    /// Plain FTP file operations (passive mode, EPSV/PASV) for SecureFX-style transfers.
+    Ftp {
+        #[arg(long)]
+        host: String,
+        #[arg(long, default_value_t = 21)]
+        port: u16,
+        #[arg(long)]
+        user: String,
+        #[arg(long, env = "AI_CRT_FTP_PASSWORD", hide_env_values = true)]
+        password: Option<String>,
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        action: FtpActionArgs,
     },
     /// Check the release update feed for a newer version.
     Update {
@@ -301,6 +317,27 @@ enum SftpActionArgs {
     Get { remote: String, local: PathBuf },
     /// Upload a local file to a remote path.
     Put { local: PathBuf, remote: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum FtpActionArgs {
+    /// List a remote directory.
+    Ls {
+        #[arg(default_value = ".")]
+        path: String,
+    },
+    /// Show the size of a remote file.
+    Stat { path: String },
+    /// Download a remote file to a local path.
+    Get { remote: String, local: PathBuf },
+    /// Upload a local file to a remote path.
+    Put { local: PathBuf, remote: String },
+    /// Create a remote directory.
+    Mkdir { path: String },
+    /// Remove a remote file or empty directory.
+    Rm { path: String },
+    /// Rename or move a remote path.
+    Mv { from: String, to: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -463,6 +500,24 @@ async fn main() -> anyhow::Result<()> {
             };
             scp::run(options, action).await
         }
+        Command::Ftp {
+            host,
+            port,
+            user,
+            password,
+            json,
+            action,
+        } => {
+            ftp_command(
+                &host,
+                port,
+                &user,
+                password.as_deref().unwrap_or_default(),
+                json,
+                action,
+            )
+            .await
+        }
         Command::Update { action } => match action {
             UpdateAction::Check { feed, json } => update_check(&feed, json),
             UpdateAction::Download { feed, output, json } => update_download(&feed, &output, json),
@@ -500,6 +555,132 @@ fn resolve_desktop_bind(
         );
     }
     Ok((config.web_bind(), false))
+}
+
+async fn ftp_command(
+    host: &str,
+    port: u16,
+    user: &str,
+    password: &str,
+    json: bool,
+    action: FtpActionArgs,
+) -> anyhow::Result<()> {
+    if password.is_empty() {
+        anyhow::bail!("an FTP password (--password or AI_CRT_FTP_PASSWORD) is required");
+    }
+    let mut client = ftp::FtpClient::connect(host, port).await?;
+    client.login(user, password).await?;
+    let result: anyhow::Result<()> = async {
+        match action {
+            FtpActionArgs::Ls { path } => {
+                let entries = ftp::list(&mut client, &path).await?;
+                if json {
+                    let items: Vec<_> = entries
+                        .iter()
+                        .map(|entry| {
+                            serde_json::json!({
+                                "name": entry.name,
+                                "size": entry.size,
+                                "is_dir": entry.is_dir,
+                            })
+                        })
+                        .collect();
+                    println!("{}", serde_json::to_string_pretty(&items)?);
+                } else {
+                    for entry in &entries {
+                        let kind = if entry.is_dir { "d" } else { "-" };
+                        match entry.size {
+                            Some(size) => println!("{kind} {size:>10} {}", entry.name),
+                            None => println!("{kind} {:>10} {}", "", entry.name),
+                        }
+                    }
+                }
+            }
+            FtpActionArgs::Stat { path } => {
+                let size = ftp::size(&mut client, &path).await?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "path": path,
+                            "size": size,
+                        }))?
+                    );
+                } else {
+                    match size {
+                        Some(size) => println!("{path}: {size} bytes"),
+                        None => println!("{path}: size not reported by server"),
+                    }
+                }
+            }
+            FtpActionArgs::Get { remote, local } => {
+                let bytes = ftp::get(&mut client, &remote, &local).await?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "action": "get",
+                            "remote": remote,
+                            "local": local.display().to_string(),
+                            "bytes": bytes,
+                        }))?
+                    );
+                } else {
+                    println!("get {remote} -> {} ({bytes} bytes)", local.display());
+                }
+            }
+            FtpActionArgs::Put { local, remote } => {
+                let bytes = ftp::put(&mut client, &local, &remote).await?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "action": "put",
+                            "local": local.display().to_string(),
+                            "remote": remote,
+                            "bytes": bytes,
+                        }))?
+                    );
+                } else {
+                    println!("put {} -> {remote} ({bytes} bytes)", local.display());
+                }
+            }
+            FtpActionArgs::Mkdir { path } => {
+                ftp::mkdir(&mut client, &path).await?;
+                if json {
+                    println!("{}", serde_json::json!({"action": "mkdir", "path": path}));
+                } else {
+                    println!("mkdir {path}");
+                }
+            }
+            FtpActionArgs::Rm { path } => {
+                match ftp::remove_file(&mut client, &path).await {
+                    Ok(()) => {}
+                    Err(_) => ftp::remove_dir(&mut client, &path).await?,
+                }
+                if json {
+                    println!("{}", serde_json::json!({"action": "rm", "path": path}));
+                } else {
+                    println!("rm {path}");
+                }
+            }
+            FtpActionArgs::Mv { from, to } => {
+                ftp::rename(&mut client, &from, &to).await?;
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({"action": "mv", "from": from, "to": to})
+                    );
+                } else {
+                    println!("mv {from} -> {to}");
+                }
+            }
+        }
+        Ok(())
+    }
+    .await;
+    client.quit().await;
+    result
 }
 
 fn update_check(feed: &str, json: bool) -> anyhow::Result<()> {
