@@ -52,6 +52,8 @@ spec:
                 secretKeyRef:
                   name: {{ include "ai-crt.authSecretName" . }}
                   key: {{ .Values.auth.existingSecretKey }}
+            - name: AI_CRT_WEB_ENABLED
+              value: {{ .Values.web.enabled | quote }}
             - name: AI_CRT_PROFILE_STORE
               value: /data/profiles.json
             - name: AI_CRT_KNOWN_HOSTS

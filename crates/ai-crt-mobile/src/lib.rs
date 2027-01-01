@@ -126,6 +126,7 @@ fn start(port: u16, web_root: *const c_char, data_dir: *const c_char) -> Result<
         known_hosts_path: data_dir.join("known_hosts.json"),
         update_feed: None,
         log_dir: None,
+        web_enabled: true,
     };
     runtime.spawn(async move {
         if let Err(error) = run(config).await {

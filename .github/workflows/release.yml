@@ -22,6 +22,7 @@ env:
 
 jobs:
   web:
+    name: "core -> web UI assets (optional web gateway, shared by all clients)"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -438,6 +439,7 @@ jobs:
           if-no-files-found: error
 
   sbom:
+    name: "core -> SBOM (spdx)"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -461,6 +463,7 @@ jobs:
           if-no-files-found: error
 
   helm:
+    name: "container -> k8s/helm -> universal"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -483,6 +486,7 @@ jobs:
           if-no-files-found: error
 
   container:
+    name: "container -> docker/containerd/podman -> amd64+arm64"
     needs: [web, linux]
     runs-on: ubuntu-24.04
     permissions:
@@ -551,9 +555,35 @@ jobs:
           path: dist/ai-crt-v*-linux-*-docker.tar.gz
           if-no-files-found: error
 
-  publish-release:
+  container-bundles:
+    name: "container -> compose/swarm -> universal"
+    needs: [web, linux]
     runs-on: ubuntu-24.04
-    needs: [web, linux, windows, macos, android, ios, harmony, sbom, helm, container]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package compose and swarm bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          mkdir -p dist stage/compose stage/swarm
+          cp deploy/docker/compose.yaml stage/compose/
+          printf 'AI_CRT_IMAGE=ghcr.io/lucky95270/ai-crt:%s\nAI_CRT_PORT=8787\nAI_CRT_WEB_ENABLED=true\nAI_CRT_AUTH_TOKEN=replace-with-openssl-rand-base64-48\n' "$RELEASE_TAG" > stage/compose/.env.example
+          cp deploy/docker/stack.yaml stage/swarm/
+          sed "s#ghcr.io/lucky95270/ai-crt:v[0-9.]*#ghcr.io/lucky95270/ai-crt:${RELEASE_TAG}#" stage/compose/.env.example > stage/swarm/.env.example
+          tar -C stage/compose -czf "dist/ai-crt-v${version}-compose-universal.tar.gz" .
+          tar -C stage/swarm -czf "dist/ai-crt-v${version}-swarm-universal.tar.gz" .
+          tar -tzf "dist/ai-crt-v${version}-compose-universal.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: container-bundles
+          path: dist/ai-crt-v*-{compose,swarm}-universal.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: "release -> publish all client/web/container packages"
+    runs-on: ubuntu-24.04
+    needs: [web, linux, windows, macos, android, ios, harmony, sbom, helm, container, container-bundles]
     env:
       COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
       COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
@@ -564,7 +594,7 @@ jobs:
           path: dist
           # Exclude buildx's internal `.dockerbuild` build-record artifact,
           # which is not a release asset and can fail to download.
-          pattern: "{web-pwa,linux-x86_64,linux-aarch64,windows-x86_64,windows-aarch64,macos-universal,android,ios,harmony,sbom,helm-chart,container-archives}"
+          pattern: "{web-pwa,linux-x86_64,linux-aarch64,windows-x86_64,windows-aarch64,macos-universal,android,ios,harmony,sbom,helm-chart,container-archives,container-bundles}"
       - name: Flatten artifacts
         shell: bash
         run: |

@@ -92,6 +92,7 @@ pub(crate) async fn run(options: DesktopOptions) -> Result<()> {
             .ok()
             .filter(|value| !value.trim().is_empty()),
         log_dir: std::env::var_os("AI_CRT_LOG_DIR").map(PathBuf::from),
+        web_enabled: true,
     })
     .await
 }

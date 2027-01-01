@@ -66,6 +66,9 @@ enum Command {
         /// Directory for raw SSH terminal session logs (disabled when unset).
         #[arg(long, env = "AI_CRT_LOG_DIR")]
         log_dir: Option<PathBuf>,
+        /// Whether the browser web UI is enabled (env AI_CRT_WEB_ENABLED=true|false).
+        #[arg(long, env = "AI_CRT_WEB_ENABLED", default_value_t = true, action = clap::ArgAction::Set)]
+        web_enabled: bool,
     },
     /// Start the gateway on loopback and open the browser UI (desktop mode).
     ///
@@ -419,6 +422,7 @@ async fn main() -> anyhow::Result<()> {
             mut allowed_origin,
             update_feed,
             log_dir,
+            web_enabled,
         } => {
             if allowed_origin.is_empty() {
                 allowed_origin = vec![
@@ -439,6 +443,7 @@ async fn main() -> anyhow::Result<()> {
                 known_hosts_path: known_hosts,
                 update_feed,
                 log_dir,
+                web_enabled,
             })
             .await
         }

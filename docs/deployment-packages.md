@@ -1,5 +1,7 @@
 # Deployment packages and exact archive names
 
+> 分层构建拓扑与 Web 开关说明见 [`docs/topology.md`](topology.md)。
+
 Every release (tag `v<version>`, for example `v0.2.1`) publishes the same set
 of artifacts from the GitHub Actions `release` workflow and from the local
 pipeline (`tools/build-local.ps1`). This page lists the exact archive name for

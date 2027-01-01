@@ -1,0 +1,33 @@
+# Docker Swarm stack for ai-crt (docker stack deploy -c stack.yaml ai-crt).
+# Set AI_CRT_IMAGE / AI_CRT_AUTH_TOKEN / AI_CRT_WEB_ENABLED in the environment.
+version: "3.8"
+services:
+  ai-crt:
+    image: ${AI_CRT_IMAGE:-ghcr.io/lucky95270/ai-crt:v0.2.1}
+    ports:
+      - "${AI_CRT_PORT:-8787}:8787"
+    environment:
+      AI_CRT_AUTH_TOKEN: ${AI_CRT_AUTH_TOKEN:?Set AI_CRT_AUTH_TOKEN to a strong random value}
+      AI_CRT_WEB_ENABLED: ${AI_CRT_WEB_ENABLED:-true}
+      RUST_LOG: ${RUST_LOG:-ai_crt_server=info}
+    volumes:
+      - ai-crt-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8787/api/v1/health"]
+      interval: 20s
+      timeout: 4s
+      retries: 3
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: on-failure
+      update_config:
+        order: start-first
+      placement:
+        constraints:
+          - node.platform.arch == x86_64
+volumes:
+  ai-crt-data:

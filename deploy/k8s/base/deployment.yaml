@@ -39,6 +39,8 @@ spec:
                 secretKeyRef:
                   name: ai-crt-auth
                   key: token
+            - name: AI_CRT_WEB_ENABLED
+              value: "true"
             - name: AI_CRT_PROFILE_STORE
               value: /data/profiles.json
             - name: AI_CRT_KNOWN_HOSTS

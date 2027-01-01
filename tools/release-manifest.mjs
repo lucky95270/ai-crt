@@ -93,6 +93,10 @@ export function inferAsset(rawName) {
   if (match) {
     return { platform: "kubernetes", arch: "universal", kind: "manifests" };
   }
+  match = /^ai-crt-v.+?-(compose|swarm)-(universal)\.tar\.gz$/.exec(name);
+  if (match) {
+    return { platform: "container", arch: "universal", kind: match[1] };
+  }
   match = /^ai-crt-v.+?-(linux)-(amd64|arm64|x86_64|aarch64)-docker\.tar\.gz$/.exec(name);
   if (match) {
     return { platform: "container", arch: normalizeArch(match[2]), kind: "docker-archive" };

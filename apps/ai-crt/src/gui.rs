@@ -150,6 +150,7 @@ fn start_gateway(
             .ok()
             .filter(|value| !value.trim().is_empty()),
         log_dir: std::env::var_os("AI_CRT_LOG_DIR").map(PathBuf::from),
+        web_enabled: true,
     };
     std::thread::Builder::new()
         .name("ai-crt-gateway".to_owned())

@@ -53,6 +53,9 @@ pub struct ServerConfig {
     pub update_feed: Option<String>,
     /// Directory that receives raw SSH terminal output logs (one file per session).
     pub log_dir: Option<PathBuf>,
+    /// Whether the browser web UI is served. When false, `/` returns 503 while
+    /// the API/WebSocket remain available for native clients.
+    pub web_enabled: bool,
 }
 
 impl std::fmt::Debug for ServerConfig {
@@ -71,6 +74,7 @@ impl std::fmt::Debug for ServerConfig {
             .field("known_hosts_path", &self.known_hosts_path)
             .field("update_feed", &self.update_feed)
             .field("log_dir", &self.log_dir)
+            .field("web_enabled", &self.web_enabled)
             .finish()
     }
 }
@@ -143,7 +147,9 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         .route("/api/v1/update", get(update::get))
         .route("/api/v1/ws/terminal", get(ws::terminal_ws));
 
-    if config.web_root.join("index.html").is_file() {
+    if !config.web_enabled {
+        router = router.fallback(web_disabled);
+    } else if config.web_root.join("index.html").is_file() {
         router = router.fallback_service(ServeDir::new(&config.web_root));
     } else {
         router = router.route("/", get(root_info));
@@ -274,6 +280,13 @@ fn insert_security_headers(headers: &mut HeaderMap) {
     );
 }
 
+async fn web_disabled() -> (axum::http::StatusCode, &'static str) {
+    (
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        "ai-crt web interface is disabled for this deployment (set AI_CRT_WEB_ENABLED=true or omit --web-enabled false to enable it)\n",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +303,7 @@ mod tests {
             known_hosts_path: PathBuf::from("data/known_hosts.json"),
             update_feed: None,
             log_dir: None,
+            web_enabled: true,
         };
         let debug = format!("{config:?}");
         assert!(debug.contains("<redacted>"));

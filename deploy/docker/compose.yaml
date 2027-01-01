@@ -8,6 +8,7 @@ services:
     environment:
       AI_CRT_AUTH_TOKEN: ${AI_CRT_AUTH_TOKEN:?Set AI_CRT_AUTH_TOKEN to a strong random value}
       RUST_LOG: ${RUST_LOG:-ai_crt_server=info}
+      AI_CRT_WEB_ENABLED: ${AI_CRT_WEB_ENABLED:-true}
     ports:
       - "${AI_CRT_PORT:-8787}:8787"
     read_only: true
