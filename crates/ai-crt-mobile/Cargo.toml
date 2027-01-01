@@ -1,0 +1,16 @@
+[package]
+name = "ai-crt-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "C ABI that embeds the ai-crt gateway inside mobile applications (iOS static library)"
+
+[lib]
+name = "ai_crt_mobile"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+ai-crt-server = { path = "../ai-crt-server" }
+tokio = { workspace = true }

@@ -1,8 +1,12 @@
 #!/bin/sh
-# Launch AI CRT in desktop mode from an unpacked bundle.
-# Works when placed next to ai-crt (macOS/Windows-style layout) or inside
-# desktop/ next to the binary at the bundle root (Linux tarball layout).
+# Launch AI CRT from an unpacked bundle: prefer the native desktop window
+# (ai-crt-gui), otherwise start the loopback gateway and open the browser.
 dir="$(cd "$(dirname "$0")" && pwd)"
+for candidate in "$dir/ai-crt-gui" "$dir/../ai-crt-gui"; do
+  if [ -x "$candidate" ]; then
+    exec "$candidate" "$@"
+  fi
+done
 if [ -x "$dir/ai-crt" ]; then
   exec "$dir/ai-crt" desktop "$@"
 fi

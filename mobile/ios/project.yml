@@ -25,7 +25,20 @@ targets:
         INFOPLIST_FILE: AICrt/Info.plist
         MARKETING_VERSION: "0.2.0"
         CURRENT_PROJECT_VERSION: "1"
-        AICRT_GATEWAY_URL: "https://localhost:8787"
+        AICRT_GATEWAY_URL: "127.0.0.1"
+        SWIFT_OBJC_BRIDGING_HEADER: AICrt/AICrt-Bridging-Header.h
+        LIBRARY_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/lib"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lai_crt_mobile"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "CoreFoundation"
+          - "-framework"
+          - "SystemConfiguration"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         TARGETED_DEVICE_FAMILY: "1"

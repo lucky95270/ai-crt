@@ -5,6 +5,7 @@ members = [
     "crates/ai-crt-protocol",
     "crates/ai-crt-server",
     "crates/ai-crt-store",
+    "crates/ai-crt-mobile",
     "crates/ai-crt-update",
     "crates/ai-crt-ssh",
     "crates/ai-crt-telnet",

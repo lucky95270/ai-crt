@@ -339,40 +339,58 @@ kubectl -n ai-crt apply -k deploy/k8s/base
 
 ### Desktop mode and client settings
 
-`ai-crt desktop` — or simply **double-clicking `ai-crt.exe` on Windows**
-(Explorer launches it without arguments), `ai-crt` on macOS/Linux, or the
-packaged launchers `ai-crt-desktop.cmd`, `AI CRT.command`,
-`desktop/start-ai-crt.sh`, `ai-crt.desktop` — starts the embedded gateway on
-loopback, locates the bundled `web/` directory from the install layout, and
-opens the system browser. The default port is `8787`; if that port is busy the
-next free loopback port is used (an explicit `--port`/`--bind` reports the
-conflict instead).
+On Windows the zip contains **`AI CRT.exe`** — a native window application
+(WebView2; WKWebView on macOS, built from `apps/ai-crt/src/gui.rs` as
+`ai-crt-gui`). Double-clicking it starts the embedded gateway on loopback and
+shows the full UI in its own application window — no console window and no
+external browser required. `ai-crt-desktop.cmd` prefers `AI CRT.exe` and falls
+back to `ai-crt.exe desktop`. `ai-crt.exe` launched without arguments (or
+`ai-crt desktop`) still starts the gateway and opens the default browser, and
+`ai-crt serve` remains the headless server for other machines. The default port
+is `8787`; a busy default/config port falls back to the next free loopback port
+while an explicit `--port`/`--bind` reports the conflict.
 
 Every client supports enabling/disabling the web service and choosing its port:
 
 | Client | Enable / disable | Web port |
 | --- | --- | --- |
-| Windows/macOS/Linux desktop & CLI | `ai-crt config set web.enabled true\|false` (no-arg launch honours it; `desktop --port` overrides once) | `ai-crt config set web.port <1024-65535>`, `ai-crt desktop --port <port>`, `ai-crt serve --port <port>` |
+| Windows (native window `AI CRT.exe`) / macOS (`ai-crt-gui`) | open/close the app window; `ai-crt config set web.enabled true\|false` controls the no-argument gateway launch | `ai-crt config set web.port <1024-65535>`, `ai-crt-gui --port <port>`, `ai-crt desktop --port <port>` |
+| Windows exe / CLI | `ai-crt config set web.enabled true\|false`; `ai-crt desktop` | `ai-crt config set web.port`, `ai-crt desktop --port`, `ai-crt serve --port` |
 | Linux systemd service | `systemctl enable --now ai-crt` / `systemctl disable --now ai-crt` | `AI_CRT_BIND` in `/etc/ai-crt/ai-crt.env` or `--port` in the unit |
 | Docker / Kubernetes / Helm | container restart policy / `replicas` / `helm uninstall` | `AI_CRT_BIND`, service `port`, Helm `service.port` |
-| Android | in-app ⚙ settings: “启用内置 Web 服务” switch | in-app ⚙ settings: Web port field (default 8787) |
-| iOS | in-app ⚙ settings: gateway connection on/off (“关闭网关”) | in-app ⚙ settings: gateway host + port field (default 8787) |
+| Android | in-app ⚙ settings: “启用内置 Web 服务” switch (stops/starts the embedded gateway process) | in-app ⚙ settings: Web port field (1024–65535, default 8787) |
+| iOS | in-app ⚙ settings: gateway on/off (“关闭网关”) | in-app ⚙ settings: host + port (default `127.0.0.1:8787` runs the embedded gateway in-process on the device; another host connects to a remote gateway) |
 | Web PWA / HarmonyOS PWA | served by the gateway; stop/start the gateway to disable | configured on the gateway (`--port` / `AI_CRT_BIND`) |
 
 The Android app is a complete program: it bundles the full web UI
 (`assets/web/`) and the Rust gateway cross-compiled for `arm64-v8a`,
 `armeabi-v7a`, `x86_64` and `x86` (`lib/<abi>/libaicrt.so`), starts it on
 `127.0.0.1:<port>` on launch, and shows the settings screen when the service is
-disabled. The iOS app bundles the complete web UI inside the app bundle and
-offers the same enable/disable + host/port settings, falling back to the
-bundled offline UI when the gateway is disabled or unreachable (iOS does not
-permit executing bundled server binaries). Linux packages install a systemd
-unit (`ai-crt.service`, `DynamicUser=yes`, loopback by default) and an
+disabled. The iOS app is also self-contained: it bundles the web UI
+(`web/`) and `libai_crt_mobile.a` (the Rust gateway compiled for
+`aarch64-apple-ios` with a C ABI from `crates/ai-crt-mobile`), runs it
+in-process on `127.0.0.1:<port>` by default, and falls back to the bundled
+offline UI when the gateway is disabled. Linux packages install a systemd unit
+(`ai-crt.service`, `DynamicUser=yes`, loopback by default) and an
 `/etc/ai-crt/ai-crt.env` configuration file.
 
 On Windows, packages are unsigned: if SmartScreen shows a warning for the
-downloaded zip, choose “More info → Run anyway”, or use the launcher
-`ai-crt-desktop.cmd`.
+downloaded zip, choose “More info → Run anyway”.
+
+### Feature parity status
+
+`ai-crt` is a clean-room implementation and continues to close the gap toward
+SecureCRT/SecureFX 9.6.3. Implemented today: SSH2 (password/public key,
+host-key pinning), SFTP, SCP, Telnet, RDP (bundled `ironrdp-agent`), local demo
+shell, saved sessions and known hosts, browser UI/PWA, native desktop window,
+Android and iOS apps with embedded gateway, systemd/deb/rpm, Docker/Compose,
+Kubernetes and Helm, auto-update feed, and desktop/mobile give the UI the same
+terminal and SFTP core. Still in progress (tracked in
+[`docs/feature-parity.md`](docs/feature-parity.md)): broader terminal
+emulations (VT/ANSI/SCO/Wyse), serial and local PTY transports, FTP/FTPS/
+WebDAV/S3 transports, SSH local/remote/dynamic forwarding and ProxyJump,
+scripting runtime, keyboard mapping, logging/recording, Zmodem, and the full
+session-manager UI.
 
 ### WSL fleet verification
 

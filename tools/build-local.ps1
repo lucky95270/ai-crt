@@ -181,7 +181,7 @@ if (-not $SkipWindows) {
     $agentExe = Resolve-WindowsRdpAgent
     Push-Location $root
     try {
-        cargo build --locked --release -p ai-crt
+        cargo build --locked --release -p ai-crt --features gui
         if ($LASTEXITCODE -ne 0) {
             throw "Windows release build failed"
         }
@@ -192,6 +192,7 @@ if (-not $SkipWindows) {
     $stage = Join-Path $dist $name
     Stage-Web $stage
     Copy-Item -LiteralPath (Join-Path $root "target\release\ai-crt.exe") -Destination $stage -Force
+    Copy-Item -LiteralPath (Join-Path $root "target\release\ai-crt-gui.exe") -Destination (Join-Path $stage "AI CRT.exe") -Force
     Copy-Item -LiteralPath $agentExe -Destination (Join-Path $stage "ironrdp-agent.exe") -Force
     Copy-Item -LiteralPath (Join-Path $root "deploy\desktop\ai-crt-desktop.cmd") -Destination $stage -Force
     Copy-Item -LiteralPath (Join-Path $root "deploy\desktop\ai-crt-serve.cmd") -Destination $stage -Force

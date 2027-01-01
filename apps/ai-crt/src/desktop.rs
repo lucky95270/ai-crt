@@ -95,7 +95,7 @@ pub(crate) async fn run(options: DesktopOptions) -> Result<()> {
     .await
 }
 
-fn resolve_web_root(explicit: Option<&Path>) -> Result<PathBuf> {
+pub(crate) fn resolve_web_root(explicit: Option<&Path>) -> Result<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(path) = explicit {
         candidates.push(path.to_path_buf());
@@ -172,7 +172,7 @@ pub(crate) fn default_data_dir() -> Result<PathBuf> {
 /// Port 0 lets the OS choose. When the preferred loopback port is busy the
 /// next few ports are tried so double-clicking the desktop launcher keeps
 /// working, unless the caller requested that exact port (`strict`).
-fn pick_available_bind(bind: SocketAddr, strict: bool) -> Result<SocketAddr> {
+pub(crate) fn pick_available_bind(bind: SocketAddr, strict: bool) -> Result<SocketAddr> {
     if bind.port() == 0 || TcpListener::bind(bind).is_ok() {
         return Ok(bind);
     }

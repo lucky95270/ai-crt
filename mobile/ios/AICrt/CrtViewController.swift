@@ -3,10 +3,13 @@ import WebKit
 
 /// AI CRT iOS client.
 ///
-/// The app ships the complete web UI inside the bundle (`web/index.html`) and
-/// connects to an ai-crt gateway whose host and port are configurable in the
-/// in-app settings (gear button). The gateway connection can be enabled or
-/// disabled; when disabled (or unreachable) the bundled UI is shown instead.
+/// The app bundles the complete web UI (`web/index.html`) and the Rust gateway
+/// (`libai_crt_mobile.a`, C ABI from `crates/ai-crt-mobile`). With the default
+/// settings (`127.0.0.1:8787`) it runs the gateway in-process on the device and
+/// shows the web UI from `http://127.0.0.1:<port>`. A remote `https://` gateway
+/// can be configured instead. The gateway can be enabled or disabled and the
+/// port chosen in the in-app settings (⚙ button); when disabled (or when the
+/// host is not loopback) the bundled offline UI is shown.
 final class CrtViewController: UIViewController {
     private let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     private var trustedOrigin: TrustedOrigin?
@@ -14,6 +17,7 @@ final class CrtViewController: UIViewController {
     private var settingsButton: UIButton?
     private var bundledWebRoot: URL?
     private var bundledMode = false
+    private var embeddedActive = false
 
     private enum DefaultsKey {
         static let enabled = "gateway_enabled"
@@ -22,6 +26,10 @@ final class CrtViewController: UIViewController {
     }
 
     private static let defaultPort = 8787
+
+    deinit {
+        ai_crt_mobile_stop()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -40,8 +48,9 @@ final class CrtViewController: UIViewController {
         }
         let raw = ProcessInfo.processInfo.environment["AI_CRT_GATEWAY"]
             ?? (Bundle.main.object(forInfoDictionaryKey: "AICrtGateway") as? String)
-            ?? "https://127.0.0.1:\(Self.defaultPort)"
-        return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? "127.0.0.1"
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "127.0.0.1" : trimmed
     }
 
     private var savedPort: Int {
@@ -56,11 +65,23 @@ final class CrtViewController: UIViewController {
         return UserDefaults.standard.bool(forKey: DefaultsKey.enabled)
     }
 
-    /// Builds the gateway URL from the saved host (URL or hostname) and port.
-    private func gatewayURL() -> URL? {
+    private var hostIsLoopback: Bool {
+        let host = savedHost.lowercased()
+        if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+            return true
+        }
+        if let url = URL(string: host), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            let name = url.host?.lowercased() ?? ""
+            return name == "127.0.0.1" || name == "localhost" || name == "::1"
+        }
+        return false
+    }
+
+    /// Builds the URL for a remote gateway from the saved host and port.
+    private func remoteGatewayURL() -> URL? {
         let host = savedHost
         if let direct = URL(string: host), let scheme = direct.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-            if direct.port != nil || host.contains(":") && host.filter({ $0 == ":" }).count > 1 {
+            if direct.port != nil {
                 return direct
             }
             var components = URLComponents(url: direct, resolvingAgainstBaseURL: false)
@@ -76,11 +97,17 @@ final class CrtViewController: UIViewController {
 
     private func loadContent() {
         if !gatewayEnabled {
-            loadBundledUI(status: "远程网关已关闭，正在显示内置界面（点击 ⚙ 开启并设置端口）")
+            stopEmbeddedGateway()
+            loadBundledUI(status: "网关已关闭，正在显示内置离线界面（点击 ⚙ 开启并设置端口）")
             return
         }
-        guard let url = gatewayURL(), let origin = TrustedOrigin(gatewayURL: url) else {
-            loadBundledUI(status: "网关地址无效，正在显示内置界面（点击 ⚙ 设置地址与端口）")
+        if hostIsLoopback {
+            startEmbeddedGateway()
+            return
+        }
+        stopEmbeddedGateway()
+        guard let url = remoteGatewayURL(), let origin = TrustedOrigin(gatewayURL: url) else {
+            loadBundledUI(status: "网关地址无效，正在显示内置离线界面（点击 ⚙ 设置地址与端口）")
             return
         }
         bundledMode = false
@@ -88,6 +115,82 @@ final class CrtViewController: UIViewController {
         statusLabel?.isHidden = true
         webView.load(URLRequest(url: url))
     }
+
+    // MARK: - Embedded gateway (in-process Rust server)
+
+    private func embeddedDataDirectory() -> String {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("ai-crt", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.path
+    }
+
+    private func stopEmbeddedGateway() {
+        if embeddedActive || ai_crt_mobile_is_running() != 0 {
+            ai_crt_mobile_stop()
+        }
+        embeddedActive = false
+    }
+
+    private func startEmbeddedGateway() {
+        let port = savedPort
+        guard (1024...65535).contains(port) else {
+            showStatus("AI CRT\n端口必须是 1024–65535 之间的整数（点击 ⚙ 修改）")
+            return
+        }
+        guard let webRoot = bundledWebRoot?.path else {
+            showStatus("AI CRT\n内置界面资源缺失")
+            return
+        }
+        ai_crt_mobile_stop()
+        let dataDir = embeddedDataDirectory()
+        let rc = webRoot.withCString { webPtr in
+            dataDir.withCString { dataPtr in
+                ai_crt_mobile_start(UInt16(port), webPtr, dataPtr)
+            }
+        }
+        let version = String(cString: ai_crt_mobile_version())
+        if rc != 0 {
+            showStatus("AI CRT v\(version)\n内置网关启动失败（错误码 \(rc)，端口 \(port)），点击 ⚙ 修改端口或关闭网关")
+            return
+        }
+        embeddedActive = true
+        bundledMode = false
+        trustedOrigin = TrustedOrigin(gatewayURL: URL(string: "http://127.0.0.1:\(port)/")!)
+        showStatus("AI CRT v\(version)\n正在启动内置网关 127.0.0.1:\(port) …")
+        waitForHealth(port: port, attempt: 0)
+    }
+
+    private func waitForHealth(port: Int, attempt: Int) {
+        guard gatewayEnabled, hostIsLoopback, let url = URL(string: "http://127.0.0.1:\(port)/api/v1/health") else {
+            return
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 1
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, _ in
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            DispatchQueue.main.async {
+                guard let self, self.gatewayEnabled, self.hostIsLoopback, self.savedPort == port else {
+                    return
+                }
+                if ok {
+                    self.statusLabel?.isHidden = true
+                    if let page = URL(string: "http://127.0.0.1:\(port)/") {
+                        self.webView.load(URLRequest(url: page))
+                    }
+                } else if attempt < 40 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        self.waitForHealth(port: port, attempt: attempt + 1)
+                    }
+                } else {
+                    self.showStatus("AI CRT\n内置网关启动超时（127.0.0.1:\(port)），点击 ⚙ 检查端口")
+                }
+            }
+        }.resume()
+    }
+
+    // MARK: - Bundled offline UI
 
     private func loadBundledUI(status: String) {
         bundledMode = true
@@ -104,6 +207,8 @@ final class CrtViewController: UIViewController {
         showStatus(status)
         webView.loadFileURL(index, allowingReadAccessTo: root)
     }
+
+    // MARK: - Settings
 
     private func configureSettingsButton() {
         let button = UIButton(type: .system)
@@ -126,13 +231,14 @@ final class CrtViewController: UIViewController {
     }
 
     @objc private func openSettings() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let alert = UIAlertController(
-            title: "AI CRT v\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") 设置",
-            message: "开启远程网关并指定 Web 端口（1024–65535），或关闭网关显示内置离线界面。",
+            title: "AI CRT v\(version) 设置",
+            message: "开启网关并指定 Web 端口（1024–65535）。地址为 127.0.0.1 / localhost 时在本机运行内置网关；填写其它主机时连接远程 ai-crt 网关。关闭网关后显示内置离线界面。",
             preferredStyle: .alert
         )
         alert.addTextField { field in
-            field.placeholder = "网关地址 (https://host 或 IP)"
+            field.placeholder = "网关地址（127.0.0.1 为本机内置网关）"
             field.text = self.savedHost
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
@@ -147,7 +253,7 @@ final class CrtViewController: UIViewController {
             UserDefaults.standard.set(false, forKey: DefaultsKey.enabled)
             self.loadContent()
         })
-        alert.addAction(UIAlertAction(title: "保存并连接", style: .default) { _ in
+        alert.addAction(UIAlertAction(title: "保存并启动", style: .default) { _ in
             let host = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let portText = alert.textFields?.last?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !host.isEmpty else {
@@ -218,7 +324,11 @@ final class CrtViewController: UIViewController {
     }
 
     private func showNavigationError(_ error: any Error) {
-        if !bundledMode {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            return
+        }
+        if !bundledMode && !hostIsLoopback {
             loadBundledUI(status: "无法连接网关（\(error.localizedDescription)），已切换到内置界面（点击 ⚙ 修改设置）")
         } else {
             showStatus("AI CRT\n\(error.localizedDescription)")
@@ -321,12 +431,6 @@ extension CrtViewController: WKNavigationDelegate {
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: any Error
     ) {
-        // Cancelled navigations (for example NSURLErrorCancelled when switching
-        // modes) are not failures.
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
-            return
-        }
         showNavigationError(error)
     }
 

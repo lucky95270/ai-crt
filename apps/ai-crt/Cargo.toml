@@ -41,3 +41,17 @@ russh = { version = "0.67.1", default-features = false, features = [
     "key-encryption",
     "hash-sha1",
 ] }
+
+[features]
+default = []
+# Native desktop window (WebView2 on Windows, WKWebView on macOS) via wry/tao.
+gui = ["dep:tao", "dep:wry"]
+
+[[bin]]
+name = "ai-crt-gui"
+path = "src/gui.rs"
+required-features = ["gui"]
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+tao = { version = "0.38.1", optional = true }
+wry = { version = "0.58.3", optional = true }
