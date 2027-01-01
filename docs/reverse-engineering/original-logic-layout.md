@@ -94,3 +94,14 @@ CHM “Terminal Emulation Settings / Customizing the Terminal Screen / Configuri
 | 命令行工具 | vsftp / vsh / sfxcl / vcp | `ai-crt sftp/scp/ftp/sync/forward/shell/rdp` | 批量脚本 CLI、任务文件、退出码约定 |
 
 > 说明：原程序对话框的控件级布局（控件类型/文本/坐标）解析器仍在完善（VanDyke 扩展对话框模板使用 20 字节项头与 DWORD 扩展计数），已确认的对话框标题与代理模块清单见 `original-dialogs.md`；后续将据此逐项对齐界面排版。
+
+## 7. 细节补充文档（控件级布局与菜单命令全表）
+
+- `original-dialog-layouts.md`：158 个对话框的控件级布局（类名/文本/控件 ID/位置尺寸 DLU），例：SecureCRT「页面设置」215×97 DLU（左/右/上/下边距 Static+Edit 1102–1105、打印机字体按钮）、「加载配置文件」186×95 DLU（ListBox 1027 112×81、确定/取消按钮）、「Zmodem 传输」、「新建会话向导」（静态说明文本、协议下拉框、向导按钮）等；SecureCRT 脚本 API 对象（283 个对象、71 方法、180 属性）见 `original-dialogs.md`。
+- `original-menus-commands.md`：各模块 RT_MENU 解析出的真实菜单树与 `default.mnu` 加速键/命令表。已确认的菜单结构示例：
+  - 文件(&F)：连接(&C)... Alt+C、快速连接(&Q)... Alt+Q、在标签/平铺窗口中连接(&B)... Alt+B、连接本地终端(&E) Alt+Shift+L…
+  - 编辑弹出菜单（Popup）：复制(&C)、粘贴(&P)、复制并粘贴、粘贴为引用(&Q)
+  - 会话弹出菜单（PopupSession）：连接终端(&L) Ctrl+Alt+T、在新窗口中连接(&W) Ctrl+Alt+W、在新标签组中连接(&G) Ctrl+Alt+G、连接文件传输(&O) Alt+X、同时连接两者(&B)
+  - 命令弹出菜单（PopupCommand）：发送命令(&S) Enter、送命令到 ▶ 所有会话(&A) Shift+Enter / 所选标签组(&G) / 可见会话(&V)
+  - SecureFX 文件(&F) ▶ 新建(&W) ▶ 文件夹(&F)... Ctrl+Shift+N；文件夹弹出菜单：打开(&O) / 下载(&L) / 上传(&A)
+  - 添加其他 ▶ 本地 shell(&L) / 便签(&S)
