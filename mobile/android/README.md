@@ -42,7 +42,7 @@ done
 
 # 3. Build the APK
 cd mobile/android
-./gradlew -PaiCrtVersionName=v0.2.0 -PaiCrtVersionCode=200 assembleDebug
+./gradlew -PaiCrtVersionName=v0.2.1 -PaiCrtVersionCode=200 assembleDebug
 ```
 
 The Gradle build copies `web/dist` into the generated `assets/web` directory

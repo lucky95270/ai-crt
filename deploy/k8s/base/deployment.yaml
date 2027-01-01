@@ -23,7 +23,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ai-crt
-          image: ghcr.io/lucky95270/ai-crt:v0.2.0
+          image: ghcr.io/lucky95270/ai-crt:v0.2.1
           args:
             - serve
             - --bind

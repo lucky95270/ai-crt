@@ -135,8 +135,8 @@ Open `http://127.0.0.1:5173`; Vite proxies `/api` to the Rust gateway.
 ### Command-line tools
 
 ```bash
-ai-crt --version            # ai-crt v0.2.0
-ai-crt version              # ai-crt v0.2.0 protocol-v1
+ai-crt --version            # ai-crt v0.2.1
+ai-crt version              # ai-crt v0.2.1 protocol-v1
 
 # Desktop mode: loopback gateway + embedded web UI + default browser.
 # Double-clicking ai-crt.exe (Windows Explorer), ai-crt (macOS/Linux) or
@@ -267,22 +267,22 @@ SHA-256 and size:
 ### GitHub release pipeline
 
 Pushing a `v*` tag (or dispatching the `release` workflow with a tag) builds
-and publishes (version `0.2.0` shown; see
+and publishes (version `0.2.1` shown; see
 [`docs/deployment-packages.md`](docs/deployment-packages.md) for the full
 package matrix):
 
 | Target | Artifacts |
 | --- | --- |
-| Web client | `ai-crt-v0.2.0-web-universal-pwa.tar.gz` (PWA bundle embedded in every binary) |
-| Linux x86_64 / aarch64 | `ai-crt-v0.2.0-linux-<arch>.tar.gz`, `.deb`, `.rpm` (systemd unit, desktop entry, icons, `ironrdp-agent` included) |
-| Windows x86_64 / aarch64 | `ai-crt-v0.2.0-windows-<arch>.zip` (`ai-crt.exe`, `ironrdp-agent.exe`, web UI, launchers) |
-| macOS | `ai-crt-v0.2.0-macos-universal.tar.gz` (x86_64 + arm64 via `lipo`, universal engine) |
-| Android | `ai-crt-v0.2.0-android-universal.apk` / `.aab` (release-signed when keystore secrets are configured, otherwise `-debug.apk`) |
-| iOS | `ai-crt-v0.2.0-ios-universal-unsigned.xcarchive.zip` |
-| HarmonyOS | `ai-crt-v0.2.0-harmonyos-universal-pwa.tar.gz` (native HAP needs DevEco SDK) |
-| Containers | `ghcr.io/lucky95270/ai-crt:v0.2.0` and `:latest` (amd64 + arm64 manifest list), plus `ai-crt-v0.2.0-linux-amd64-docker.tar.gz` and `ai-crt-v0.2.0-linux-arm64-docker.tar.gz` for `docker load` |
-| Helm / Kubernetes | `ai-crt-v0.2.0-kubernetes-universal-helm.tgz`, `ai-crt-v0.2.0-kubernetes-universal-manifests.tar.gz` |
-| SBOM / integrity | `ai-crt-v0.2.0-sbom.spdx.json`, `SHA256SUMS`, `latest.json`, optional `SHA256SUMS.sig` / `.pem` |
+| Web client | `ai-crt-v0.2.1-web-universal-pwa.tar.gz` (PWA bundle embedded in every binary) |
+| Linux x86_64 / aarch64 | `ai-crt-v0.2.1-linux-<arch>.tar.gz`, `.deb`, `.rpm` (systemd unit, desktop entry, icons, `ironrdp-agent` included) |
+| Windows x86_64 / aarch64 | `ai-crt-v0.2.1-windows-<arch>.zip` (`ai-crt.exe`, `ironrdp-agent.exe`, web UI, launchers) |
+| macOS | `ai-crt-v0.2.1-macos-universal.tar.gz` (x86_64 + arm64 via `lipo`, universal engine) |
+| Android | `ai-crt-v0.2.1-android-universal.apk` / `.aab` (release-signed when keystore secrets are configured, otherwise `-debug.apk`) |
+| iOS | `ai-crt-v0.2.1-ios-universal-unsigned.xcarchive.zip` |
+| HarmonyOS | `ai-crt-v0.2.1-harmonyos-universal-pwa.tar.gz` (native HAP needs DevEco SDK) |
+| Containers | `ghcr.io/lucky95270/ai-crt:v0.2.1` and `:latest` (amd64 + arm64 manifest list), plus `ai-crt-v0.2.1-linux-amd64-docker.tar.gz` and `ai-crt-v0.2.1-linux-arm64-docker.tar.gz` for `docker load` |
+| Helm / Kubernetes | `ai-crt-v0.2.1-kubernetes-universal-helm.tgz`, `ai-crt-v0.2.1-kubernetes-universal-manifests.tar.gz` |
+| SBOM / integrity | `ai-crt-v0.2.1-sbom.spdx.json`, `SHA256SUMS`, `latest.json`, optional `SHA256SUMS.sig` / `.pem` |
 
 Consistent signing across releases:
 
@@ -307,7 +307,7 @@ Android NDK (with cargo-ndk), Gradle 8.9 and Android SDK 35 are detected, it als
 Android debug APK with the embedded gateway for all four ABIs:
 
 ```powershell
-.\tools\build-local.ps1 -Version 0.2.0 -RdpAgentExe .\path\to\ironrdp-agent.exe
+.\tools\build-local.ps1 -Version 0.2.1 -RdpAgentExe .\path\to\ironrdp-agent.exe
 ```
 
 Available switches are `-SkipQuality`, `-SkipWindows`, `-SkipWsl`,
@@ -340,26 +340,26 @@ Docker:
 ```bash
 docker run --rm -p 8787:8787 \
   -e AI_CRT_AUTH_TOKEN="$AI_CRT_AUTH_TOKEN" \
-  ghcr.io/lucky95270/ai-crt:v0.2.0
+  ghcr.io/lucky95270/ai-crt:v0.2.1
 ```
 
-Docker Compose (offline image archives: `docker load -i ai-crt-v0.2.0-linux-amd64-docker.tar.gz`):
+Docker Compose (offline image archives: `docker load -i ai-crt-v0.2.1-linux-amd64-docker.tar.gz`):
 
 ```bash
-AI_CRT_IMAGE=ghcr.io/lucky95270/ai-crt:v0.2.0 \
+AI_CRT_IMAGE=ghcr.io/lucky95270/ai-crt:v0.2.1 \
 AI_CRT_AUTH_TOKEN="$AI_CRT_AUTH_TOKEN" \
 docker compose -f deploy/docker/compose.yaml up -d
 ```
 
-Helm (`ai-crt-v0.2.0-kubernetes-universal-helm.tgz`):
+Helm (`ai-crt-v0.2.1-kubernetes-universal-helm.tgz`):
 
 ```bash
-helm upgrade --install ai-crt ai-crt-v0.2.0-kubernetes-universal-helm.tgz \
+helm upgrade --install ai-crt ai-crt-v0.2.1-kubernetes-universal-helm.tgz \
   --namespace ai-crt --create-namespace \
   --set auth.token="$AI_CRT_AUTH_TOKEN"
 ```
 
-Raw Kubernetes manifests (`ai-crt-v0.2.0-kubernetes-universal-manifests.tar.gz`
+Raw Kubernetes manifests (`ai-crt-v0.2.1-kubernetes-universal-manifests.tar.gz`
 or `deploy/k8s/base`):
 
 ```bash
@@ -426,7 +426,7 @@ session-manager UI.
 ### WSL fleet verification
 
 All WSL subsystems and their fixed dual-stack addresses were verified with
-`ai-crt v0.2.0` (gateway WebSocket terminal + SFTP + host-key pinning, and CLI
+`ai-crt v0.2.1` (gateway WebSocket terminal + SFTP + host-key pinning, and CLI
 `scp`/`sftp` over IPv4 and IPv6): `wsl-node11` `10.200.0.11` / `fd00:200::11`,
 `wsl-node12` `10.200.0.12` / `fd00:200::12`, `wsl-node13` `10.200.0.13` /
 `fd00:200::13` (aarch64 emulated); `docker-desktop` is not a node. Full table

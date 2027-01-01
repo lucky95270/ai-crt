@@ -62,7 +62,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ai-crt-protocol",
  "ai-crt-server",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt-mobile"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ai-crt-server",
  "tokio",
@@ -95,7 +95,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt-protocol"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "serde",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ai-crt-protocol",
  "ai-crt-ssh",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt-ssh"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ai-crt-protocol",
  "bytes",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt-store"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ai-crt-protocol",
  "serde",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt-telnet"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "socket2",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt-terminal"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "unicode-width",
@@ -171,7 +171,7 @@ dependencies = [
 
 [[package]]
 name = "ai-crt-update"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hex",
  "serde",

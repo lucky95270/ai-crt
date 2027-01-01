@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "0.2.0",
+    [string]$Version = "0.2.1",
     [string]$X86Distro = "bclinux21.10u5_x86_64_02",
     [string]$ArmDistro = "bclinux21.10u5_aarch64_01",
     [string]$HelmExe = "",
