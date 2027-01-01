@@ -404,6 +404,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          # Exclude buildx's internal `.dockerbuild` build-record artifact,
+          # which is not a release asset and can fail to download.
+          pattern: "{web-pwa,linux_x86_64,linux_aarch64,windows_x86_64,windows_aarch64,macos-universal,android,ios,harmony,sbom,helm-chart}"
       - name: Flatten artifacts
         shell: bash
         run: |
