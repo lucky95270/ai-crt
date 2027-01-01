@@ -185,6 +185,33 @@ pub struct SshExecWriter {
     channel: ChannelWriteHalf<client::Msg>,
 }
 
+/// Authenticate with the SSH `keyboard-interactive` method, answering every
+/// prompt (password / verification code prompts) with `password`.
+async fn keyboard_interactive_auth(
+    session: &mut client::Handle<ClientHandler>,
+    username: &str,
+    password: &str,
+) -> Result<bool, SshError> {
+    let mut response = session
+        .authenticate_keyboard_interactive_start(username.to_owned(), None::<String>)
+        .await
+        .map_err(SshError::Connect)?;
+    for _ in 0..8 {
+        match response {
+            client::KeyboardInteractiveAuthResponse::Success => return Ok(true),
+            client::KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
+            client::KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                let answers = vec![password.to_owned(); prompts.len()];
+                response = session
+                    .authenticate_keyboard_interactive_respond(answers)
+                    .await
+                    .map_err(SshError::Connect)?;
+            }
+        }
+    }
+    Ok(false)
+}
+
 impl SshSession {
     pub async fn connect(target: SshTarget) -> Result<Self, SshError> {
         Self::connect_inner(target, None, None).await
@@ -279,7 +306,7 @@ impl SshSession {
             .and_then(|value| value.clone())
             .ok_or(SshError::HostKeyMissing)?;
 
-        let auth = if let Some(private_key) = target.private_key {
+        let authenticated = if let Some(private_key) = target.private_key {
             // An empty passphrase means "no passphrase": passing Some("") to the
             // decoder makes unencrypted keys fail to parse.
             let passphrase = private_key
@@ -306,13 +333,22 @@ impl SshSession {
                 )
                 .await
                 .map_err(SshError::Connect)?
+                .success()
         } else {
-            session
-                .authenticate_password(target.username, password.expect("password checked above"))
+            let password = password.expect("password checked above");
+            let result = session
+                .authenticate_password(target.username.clone(), password.clone())
                 .await
-                .map_err(SshError::Connect)?
+                .map_err(SshError::Connect)?;
+            if result.success() {
+                true
+            } else {
+                // Many PAM-based servers accept credentials only through
+                // keyboard-interactive; answer each prompt with the password.
+                keyboard_interactive_auth(&mut session, &target.username, &password).await?
+            }
         };
-        if !auth.success() {
+        if !authenticated {
             return Err(SshError::AuthenticationFailed);
         }
 

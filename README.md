@@ -60,6 +60,10 @@ The repository contains a runnable platform foundation:
   (`ls`, `stat`, `mkdir`, `rm`, `mv`, `get`, `put`).
 - Basic RFC 854 Telnet with echo/SGA/NAWS/terminal-type negotiation, bounded
   subnegotiation parsing, and the same browser terminal pipeline.
+- SSH tunnels: local (`--local`) and remote (`--remote`) TCP forwarding, dynamic
+  SOCKS5 proxy (`--dynamic`) and ProxyJump chains (`--jump`) for `sftp`, `scp`
+  and `forward`; password/public-key/keyboard-interactive authentication;
+  terminal-type presets in the browser connect form.
 - RDP client integration through the bundled Apache-2.0 `ironrdp-agent 0.2.0`
   engine (`ai-crt rdp …`), including `ai-crt rdp doctor`, clipboard text and
   file transfer, and an RDPDR download directory.

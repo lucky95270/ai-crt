@@ -1982,7 +1982,22 @@ onBeforeUnmount(() => {
           <div class="advanced-body">
             <label class="field">
               <span>Terminal</span>
-              <input v-model.trim="form.terminal" autocomplete="off" />
+              <input v-model.trim="form.terminal" autocomplete="off" list="terminal-presets" />
+              <datalist id="terminal-presets">
+                <option value="xterm-256color"></option>
+                <option value="xterm"></option>
+                <option value="vt100"></option>
+                <option value="vt102"></option>
+                <option value="vt220"></option>
+                <option value="vt320"></option>
+                <option value="vt400"></option>
+                <option value="ansi"></option>
+                <option value="linux"></option>
+                <option value="scoansi"></option>
+                <option value="wyse50"></option>
+                <option value="wyse60"></option>
+                <option value="dumb"></option>
+              </datalist>
             </label>
             <label v-if="form.protocol === 'ssh'" class="field">
               <span>Host key policy</span>

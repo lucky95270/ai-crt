@@ -31,7 +31,7 @@
 
 | 能力域 | ai-crt 目标能力 | 优先级 | 验收证据 |
 | --- | --- | --- | --- |
-| SSH2 基础 | 密码、公钥、keyboard-interactive 认证，算法协商与安全重协商 | P0 | 与 OpenSSH 服务端多版本互操作测试 |
+| SSH2 基础 | 密码、公钥、keyboard-interactive（口令自动应答回退）认证已实现；算法协商与安全重协商由 russh 提供 | P0 | 与 OpenSSH 服务端多版本互操作测试 |
 | SSH2 密钥 | Ed25519、ECDSA、RSA；OpenSSH 公钥/私钥与证书 | P0 | 生成、导入、认证、撤销与错误密钥拒绝用例 |
 | 现代密码套件 | ChaCha20-Poly1305、AES-GCM、AES-CTR/CBC；安全默认与显式禁用旧算法 | P0 | 弱算法策略测试和抓包算法清单 |
 | MAC/KEX | SHA-2、UMAC 等标准组合；优先现代 KEX | P1 | OpenSSH `-Q` 支持列表交叉测试 |
