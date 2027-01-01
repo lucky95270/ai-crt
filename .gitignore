@@ -2,6 +2,8 @@
 /原始便捷包/
 
 /target/
+/dist/
+/data/
 /web/node_modules/
 /web/dist/
 /web/.vite/

@@ -11,6 +11,7 @@ const KIND = {
   PTY_OUTPUT: 6,
   ERROR: 12,
   SESSION_STATE: 13,
+  PONG: 11,
 };
 
 const url = process.argv[2] || "ws://127.0.0.1:8787/api/v1/ws/terminal";
@@ -88,6 +89,7 @@ ws.addEventListener("message", (event) => {
         fail(`connect rejected: ${result.message}`);
       }
       connectResultReceived = true;
+      ws.send(encodeFrame(KIND.PONG));
     } else if (frame.kind === KIND.PTY_OUTPUT) {
       output += decoder.decode(frame.payload, { stream: true });
       if (!sentHelp && output.includes("clean-room remote terminal")) {

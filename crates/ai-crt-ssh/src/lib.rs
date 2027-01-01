@@ -4,22 +4,63 @@ use std::time::Duration;
 use ai_crt_protocol::HostKeyPolicy;
 use bytes::Bytes;
 use russh::client;
-use russh::keys::{HashAlg, PublicKeyOrCertificate};
+use russh::keys::{Algorithm, HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, Disconnect};
-use russh_sftp::client::SftpSession;
+use russh_sftp::client::{RawSftpSession, SftpSession};
 use thiserror::Error;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SshTarget {
     pub host: String,
     pub port: u16,
     pub username: String,
     pub password: String,
+    pub private_key: Option<SshPrivateKey>,
     pub terminal: String,
     pub cols: u32,
     pub rows: u32,
     pub host_key_policy: HostKeyPolicy,
     pub expected_fingerprint: Option<String>,
+}
+
+impl std::fmt::Debug for SshTarget {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SshTarget")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .field(
+                "private_key",
+                &self.private_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("terminal", &self.terminal)
+            .field("cols", &self.cols)
+            .field("rows", &self.rows)
+            .field("host_key_policy", &self.host_key_policy)
+            .field("expected_fingerprint", &self.expected_fingerprint)
+            .finish()
+    }
+}
+
+#[derive(Clone)]
+pub struct SshPrivateKey {
+    pub pem: String,
+    pub passphrase: Option<String>,
+}
+
+impl std::fmt::Debug for SshPrivateKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SshPrivateKey")
+            .field("pem", &"<redacted>")
+            .field(
+                "passphrase",
+                &self.passphrase.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +89,8 @@ pub enum SshError {
     Channel(#[source] russh::Error),
     #[error("SSH target requires a password")]
     PasswordMissing,
+    #[error("SSH private key could not be decoded: {0}")]
+    PrivateKeyInvalid(String),
     #[error("SFTP subsystem failed: {0}")]
     Sftp(String),
 }
@@ -78,6 +121,14 @@ impl client::Handler for ClientHandler {
     }
 }
 
+/// An authenticated SSH session that has not opened a shell or subsystem
+/// channel yet. Used by non-interactive clients (for example SFTP CLI
+/// commands) that do not need a PTY.
+pub struct SshSession {
+    handle: Arc<client::Handle<ClientHandler>>,
+    pub host_fingerprint: String,
+}
+
 pub struct SshConnection {
     pub reader: SshReader,
     pub writer: SshWriter,
@@ -94,12 +145,15 @@ pub struct SshWriter {
     channel: ChannelWriteHalf<client::Msg>,
 }
 
-impl SshConnection {
+impl SshSession {
     pub async fn connect(target: SshTarget) -> Result<Self, SshError> {
-        let password = if target.password.is_empty() {
-            return Err(SshError::PasswordMissing);
+        let password = if target.private_key.is_none() {
+            if target.password.is_empty() {
+                return Err(SshError::PasswordMissing);
+            }
+            Some(target.password.clone())
         } else {
-            target.password
+            None
         };
 
         if target.host_key_policy == HostKeyPolicy::Strict && target.expected_fingerprint.is_none()
@@ -151,16 +205,54 @@ impl SshConnection {
             .and_then(|value| value.clone())
             .ok_or(SshError::HostKeyMissing)?;
 
-        let auth = session
-            .authenticate_password(target.username, password)
-            .await
-            .map_err(SshError::Connect)?;
+        let auth = if let Some(private_key) = target.private_key {
+            // An empty passphrase means "no passphrase": passing Some("") to the
+            // decoder makes unencrypted keys fail to parse.
+            let passphrase = private_key
+                .passphrase
+                .as_deref()
+                .filter(|value| !value.is_empty());
+            let decoded = russh::keys::decode_secret_key(&private_key.pem, passphrase)
+                .map_err(|error| SshError::PrivateKeyInvalid(error.to_string()))?;
+            // Only RSA keys depend on the server's rsa-sha2 signature
+            // algorithms; asking for non-RSA keys adds an avoidable round trip.
+            let rsa_hash = if matches!(decoded.algorithm(), Algorithm::Rsa { .. }) {
+                session
+                    .best_supported_rsa_hash()
+                    .await
+                    .map_err(SshError::Connect)?
+                    .flatten()
+            } else {
+                None
+            };
+            session
+                .authenticate_publickey(
+                    target.username,
+                    PrivateKeyWithHashAlg::new(Arc::new(decoded), rsa_hash),
+                )
+                .await
+                .map_err(SshError::Connect)?
+        } else {
+            session
+                .authenticate_password(target.username, password.expect("password checked above"))
+                .await
+                .map_err(SshError::Connect)?
+        };
         if !auth.success() {
             return Err(SshError::AuthenticationFailed);
         }
 
         let handle = Arc::new(session);
-        let channel = handle
+        Ok(Self {
+            handle,
+            host_fingerprint,
+        })
+    }
+
+    /// Open a PTY-backed interactive shell channel on this session.
+    pub async fn open_shell(&self, target: &SshTarget) -> Result<(SshReader, SshWriter), SshError> {
+        let channel = self
+            .handle
             .channel_open_session()
             .await
             .map_err(SshError::Channel)?;
@@ -182,14 +274,63 @@ impl SshConnection {
             .map_err(SshError::Channel)?;
 
         let (channel, writer) = channel.split();
-        Ok(Self {
-            reader: SshReader {
+        Ok((
+            SshReader {
                 channel,
-                handle: Arc::clone(&handle),
+                handle: Arc::clone(&self.handle),
             },
-            writer: SshWriter { channel: writer },
-            host_fingerprint,
-            handle,
+            SshWriter { channel: writer },
+        ))
+    }
+
+    /// Open an SFTP subsystem channel on this session.
+    pub async fn open_sftp(&self) -> Result<SftpSession, SshError> {
+        let channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(SshError::Channel)?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(SshError::Channel)?;
+        SftpSession::new(channel.into_stream())
+            .await
+            .map_err(|error| SshError::Sftp(error.to_string()))
+    }
+
+    /// Open an SFTP subsystem channel exposed through the low-level session.
+    ///
+    /// Callers that must bound how much they read (for example directory
+    /// listings) use this instead of the buffering high-level helpers.
+    pub async fn open_raw_sftp(&self) -> Result<RawSftpSession, SshError> {
+        let channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(SshError::Channel)?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(SshError::Channel)?;
+        let session = RawSftpSession::new(channel.into_stream());
+        session
+            .init()
+            .await
+            .map_err(|error| SshError::Sftp(error.to_string()))?;
+        Ok(session)
+    }
+}
+
+impl SshConnection {
+    pub async fn connect(target: SshTarget) -> Result<Self, SshError> {
+        let session = SshSession::connect(target.clone()).await?;
+        let (reader, writer) = session.open_shell(&target).await?;
+        Ok(Self {
+            reader,
+            writer,
+            host_fingerprint: session.host_fingerprint,
+            handle: session.handle,
         })
     }
 
@@ -206,6 +347,24 @@ impl SshConnection {
         SftpSession::new(channel.into_stream())
             .await
             .map_err(|error| SshError::Sftp(error.to_string()))
+    }
+
+    pub async fn open_raw_sftp(&self) -> Result<RawSftpSession, SshError> {
+        let channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(SshError::Channel)?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(SshError::Channel)?;
+        let session = RawSftpSession::new(channel.into_stream());
+        session
+            .init()
+            .await
+            .map_err(|error| SshError::Sftp(error.to_string()))?;
+        Ok(session)
     }
 }
 
@@ -290,5 +449,29 @@ mod tests {
     fn fingerprint_normalization_allows_standard_prefix_and_padding() {
         assert_eq!(normalize_fingerprint("SHA256:abc="), "abc");
         assert!(fingerprints_equal("abc", "SHA256:abc="));
+    }
+
+    #[test]
+    fn ssh_target_debug_redacts_credentials() {
+        let target = SshTarget {
+            host: "server.example.com".to_owned(),
+            port: 22,
+            username: "alice".to_owned(),
+            password: "super-secret-password".to_owned(),
+            private_key: Some(SshPrivateKey {
+                pem: "-----BEGIN PRIVATE KEY-----secret".to_owned(),
+                passphrase: Some("key-passphrase-secret".to_owned()),
+            }),
+            terminal: "xterm-256color".to_owned(),
+            cols: 120,
+            rows: 36,
+            host_key_policy: HostKeyPolicy::TrustOnFirstUse,
+            expected_fingerprint: None,
+        };
+        let debug = format!("{target:?}");
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("super-secret-password"));
+        assert!(!debug.contains("PRIVATE KEY"));
+        assert!(!debug.contains("key-passphrase-secret"));
     }
 }

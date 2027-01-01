@@ -9,7 +9,7 @@ Build with JDK 17 and Android SDK 35:
 
 ```bash
 cd mobile/android
-gradle -PaiCrtGatewayUrl=https://crt.example.com assembleRelease
+./gradlew -PaiCrtGatewayUrl=https://crt.example.com assembleRelease
 ```
 
 Provide `AI_CRT_ANDROID_KEYSTORE`, `AI_CRT_ANDROID_STORE_PASSWORD`,
@@ -28,7 +28,9 @@ Release builds ignore the `gateway` intent extra and use the build-time HTTPS
 gateway only, preventing another installed app from redirecting the WebView.
 
 The shell enforces HTTPS, rejects TLS errors and client-certificate prompts,
-disables cleartext traffic, restricts navigation to the configured origin, and
-supports Android's document picker for uploads. Native Rust protocol bindings,
-blob download saving, and USB serial/OTG support are planned separately; this
-shell currently uses the same browser client and WebSocket protocol as the PWA.
+disables cleartext traffic, restricts navigation to the configured origin,
+supports Android's document picker for uploads, and streams Blob downloads
+through a bounded JavaScript bridge into the app's external Downloads folder.
+Native Rust protocol bindings and USB serial/OTG support remain separate
+hardening tracks; this shell currently uses the same browser client and
+WebSocket protocol as the PWA.

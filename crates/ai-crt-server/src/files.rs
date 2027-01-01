@@ -10,14 +10,16 @@ use axum::extract::ws::Message;
 use bytes::Bytes;
 use futures_util::Sink;
 use russh_sftp::client::fs::File;
-use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{FileType, OpenFlags};
+use russh_sftp::client::{RawSftpSession, SftpSession};
+use russh_sftp::protocol::{FileType, OpenFlags, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use uuid::Uuid;
 
 use crate::ws::send_sink_frame;
 
 const MAX_DIRECTORY_ENTRIES: usize = 100_000;
+const MAX_DIRECTORY_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ACTIVE_UPLOADS: usize = 8;
 
 struct UploadTransfer {
     target_path: String,
@@ -30,13 +32,15 @@ struct UploadTransfer {
 
 pub(crate) struct FileSession {
     sftp: SftpSession,
+    raw_sftp: Option<RawSftpSession>,
     uploads: HashMap<u32, UploadTransfer>,
 }
 
 impl FileSession {
-    pub(crate) fn new(sftp: SftpSession) -> Self {
+    pub(crate) fn new(sftp: SftpSession, raw_sftp: Option<RawSftpSession>) -> Self {
         Self {
             sftp,
+            raw_sftp,
             uploads: HashMap::new(),
         }
     }
@@ -157,35 +161,14 @@ impl FileSession {
     async fn list(&self, path: &str) -> Result<FileResponse> {
         validate_path(path)?;
         let mut entries = Vec::new();
-        let directory = self
-            .sftp
-            .read_dir(path)
-            .await
-            .map_err(|error| anyhow!("list {path}: {error}"))?;
-        for entry in directory {
-            if entries.len() >= MAX_DIRECTORY_ENTRIES {
-                bail!("directory contains more than {MAX_DIRECTORY_ENTRIES} entries");
+        let mut estimated_bytes = 0_usize;
+        match &self.raw_sftp {
+            Some(raw) => {
+                collect_directory_raw(raw, path, &mut entries, &mut estimated_bytes).await?
             }
-            let metadata = entry.metadata();
-            let kind = match entry.file_type() {
-                FileType::Dir => FileKind::Directory,
-                FileType::File => FileKind::File,
-                FileType::Symlink => FileKind::Symlink,
-                FileType::Other => FileKind::Other,
-            };
-            let modified_unix = metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map(|duration| duration.as_secs());
-            entries.push(FileEntry {
-                name: entry.file_name(),
-                path: entry.path(),
-                kind,
-                size: metadata.len(),
-                permissions: metadata.permissions().to_string(),
-                modified_unix,
-            });
+            None => bail!(
+                "this SSH server did not provide the extra SFTP channel required for a bounded directory listing"
+            ),
         }
         entries.sort_by(|left, right| {
             kind_rank(left.kind)
@@ -296,7 +279,8 @@ impl FileSession {
         if self.uploads.contains_key(&request_id) {
             bail!("request id {request_id} already has an active upload");
         }
-        if let Ok(metadata) = self.sftp.symlink_metadata(&path).await {
+        ensure_upload_capacity(self.uploads.len())?;
+        if let Some(metadata) = remote_symlink_metadata(&self.sftp, &path).await? {
             if !metadata.file_type().is_file() {
                 bail!("remote upload target exists and is not a regular file");
             }
@@ -382,8 +366,8 @@ impl FileSession {
             bail!("close upload: {error}");
         }
 
-        let target_exists = match self.sftp.symlink_metadata(&transfer.target_path).await {
-            Ok(metadata) => {
+        let target_exists = match remote_symlink_metadata(&self.sftp, &transfer.target_path).await {
+            Ok(Some(metadata)) => {
                 if !metadata.file_type().is_file() {
                     let _ = self.sftp.remove_file(&transfer.temp_path).await;
                     bail!("upload target exists and is not a regular file");
@@ -394,7 +378,11 @@ impl FileSession {
                 }
                 true
             }
-            Err(_) => false,
+            Ok(None) => false,
+            Err(error) => {
+                let _ = self.sftp.remove_file(&transfer.temp_path).await;
+                return Err(error);
+            }
         };
 
         let backup_path = if target_exists {
@@ -480,6 +468,14 @@ impl FileSession {
     async fn rename(&self, from: &str, to: &str) -> Result<FileResponse> {
         validate_mutable_path(from)?;
         validate_mutable_path(to)?;
+        if from == to {
+            let mut response = FileResponse::ok(0, "rename");
+            response.path = Some(to.to_owned());
+            return Ok(response);
+        }
+        if remote_symlink_metadata(&self.sftp, to).await?.is_some() {
+            bail!("rename destination already exists: {to}");
+        }
         self.sftp
             .rename(from, to)
             .await
@@ -495,10 +491,15 @@ impl FileSession {
     }
 
     async fn drop_upload(&mut self, request_id: u32) {
-        if let Some(mut transfer) = self.uploads.remove(&request_id) {
-            let _ = transfer.file.shutdown().await;
-            let _ = self.sftp.remove_file(&transfer.temp_path).await;
-        }
+        // Keep the upload registered until its temporary file is removed, so a
+        // cancellation mid-cleanup can be retried by a later cleanup pass.
+        let Some(transfer) = self.uploads.get_mut(&request_id) else {
+            return;
+        };
+        let temp_path = transfer.temp_path.clone();
+        let _ = transfer.file.shutdown().await;
+        let _ = self.sftp.remove_file(&temp_path).await;
+        self.uploads.remove(&request_id);
     }
 }
 
@@ -593,6 +594,112 @@ fn plan_upload_chunk(
     Ok(next_received)
 }
 
+fn ensure_upload_capacity(active_uploads: usize) -> Result<()> {
+    if active_uploads >= MAX_ACTIVE_UPLOADS {
+        bail!("at most {MAX_ACTIVE_UPLOADS} uploads may be active in one session");
+    }
+    Ok(())
+}
+
+async fn remote_symlink_metadata(
+    sftp: &SftpSession,
+    path: &str,
+) -> Result<Option<russh_sftp::client::fs::Metadata>> {
+    match sftp.symlink_metadata(path).await {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(russh_sftp::client::error::Error::Status(status))
+            if status.status_code == StatusCode::NoSuchFile =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(anyhow!("stat {path}: {error}")),
+    }
+}
+
+fn push_listing_entry(
+    entries: &mut Vec<FileEntry>,
+    estimated_bytes: &mut usize,
+    entry: FileEntry,
+) -> Result<()> {
+    if entries.len() >= MAX_DIRECTORY_ENTRIES {
+        bail!("directory contains more than {MAX_DIRECTORY_ENTRIES} entries");
+    }
+    let entry_bytes = entry.name.len() + entry.path.len() + 160;
+    let next = estimated_bytes.saturating_add(entry_bytes);
+    if next > MAX_DIRECTORY_RESPONSE_BYTES {
+        bail!(
+            "directory listing exceeds the {MAX_DIRECTORY_RESPONSE_BYTES}-byte response limit; open a narrower directory"
+        );
+    }
+    *estimated_bytes = next;
+    entries.push(entry);
+    Ok(())
+}
+
+fn join_remote_path(parent: &str, name: &str) -> String {
+    let mut path = parent.to_owned();
+    let has_separator = path.is_empty() || path.ends_with('/');
+    if !has_separator {
+        path.push('/');
+    }
+    path.push_str(name);
+    path
+}
+
+async fn collect_directory_raw(
+    raw: &RawSftpSession,
+    path: &str,
+    entries: &mut Vec<FileEntry>,
+    estimated_bytes: &mut usize,
+) -> Result<()> {
+    let handle = raw
+        .opendir(path)
+        .await
+        .map_err(|error| anyhow!("list {path}: {error}"))?
+        .handle;
+    let result = async {
+        loop {
+            match raw.readdir(handle.clone()).await {
+                Ok(name) => {
+                    for file in name.files {
+                        let kind = match file.attrs.file_type() {
+                            FileType::Dir => FileKind::Directory,
+                            FileType::File => FileKind::File,
+                            FileType::Symlink => FileKind::Symlink,
+                            FileType::Other => FileKind::Other,
+                        };
+                        let modified_unix = file
+                            .attrs
+                            .modified()
+                            .ok()
+                            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                            .map(|duration| duration.as_secs());
+                        let entry = FileEntry {
+                            path: join_remote_path(path, &file.filename),
+                            name: file.filename,
+                            kind,
+                            size: file.attrs.len(),
+                            permissions: file.attrs.permissions().to_string(),
+                            modified_unix,
+                        };
+                        push_listing_entry(entries, estimated_bytes, entry)?;
+                    }
+                }
+                Err(russh_sftp::client::error::Error::Status(status))
+                    if status.status_code == StatusCode::Eof =>
+                {
+                    break;
+                }
+                Err(error) => return Err(anyhow!("list {path}: {error}")),
+            }
+        }
+        Ok(())
+    }
+    .await;
+    let _ = raw.close(handle).await;
+    result
+}
+
 fn kind_rank(kind: FileKind) -> u8 {
     match kind {
         FileKind::Directory => 0,
@@ -670,6 +777,13 @@ mod tests {
         assert!(plan_upload_chunk(0, 1, 2).is_err());
         assert!(plan_upload_chunk(0, u64::MAX, FILE_CHUNK_SIZE + 1).is_err());
         assert!(plan_upload_chunk(u64::MAX, u64::MAX, 1).is_err());
+    }
+
+    #[test]
+    fn active_upload_capacity_is_bounded() {
+        assert!(ensure_upload_capacity(0).is_ok());
+        assert!(ensure_upload_capacity(MAX_ACTIVE_UPLOADS - 1).is_ok());
+        assert!(ensure_upload_capacity(MAX_ACTIVE_UPLOADS).is_err());
     }
 
     #[test]

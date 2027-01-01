@@ -1,6 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ai_crt_protocol::{decode_resize, ConnectRequest, Frame, FrameKind, SessionStateMessage};
+use ai_crt_protocol::{
+    decode_resize, ConnectRequest, ConnectionProtocol, Frame, FrameKind, SessionStateMessage,
+};
 use axum::extract::ws::{Message, WebSocket};
 use bytes::Bytes;
 use futures_util::SinkExt;
@@ -27,6 +29,7 @@ pub(crate) async fn handle_demo(mut socket: WebSocket, request: ConnectRequest) 
         host_fingerprint: None,
         demo: true,
         sftp_available: false,
+        protocol: ConnectionProtocol::Demo,
     };
     if send_frame(
         &mut socket,
@@ -193,7 +196,7 @@ pub(crate) async fn handle_demo(mut socket: WebSocket, request: ConnectRequest) 
                 let _ = socket.close().await;
                 break;
             }
-            FrameKind::Ack | FrameKind::FlowCredit => {}
+            FrameKind::Ack | FrameKind::FlowCredit | FrameKind::Pong => {}
             _ => {
                 let _ = send_error(
                     &mut socket,

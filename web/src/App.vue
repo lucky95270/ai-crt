@@ -5,21 +5,25 @@ import { Terminal } from "@xterm/xterm";
 import {
   Activity,
   ArrowUp,
+  BookmarkPlus,
   CircleCheck,
   Download,
   File,
   Folder,
   FolderOpen,
+  FolderPlus,
   KeyRound,
   Link2,
   Menu,
   PanelRight,
+  Pencil,
   Plus,
   RefreshCw,
   Server,
   Settings2,
   ShieldCheck,
   SquareTerminal,
+  Trash2,
   Unplug,
   Upload,
   Wifi,
@@ -36,17 +40,23 @@ import {
   FrameKind,
   type ConnectRequest,
   type ConnectResult,
+  type ConnectionProtocol,
   type DecodedFrame,
   type ErrorMessage,
   type FileEntry,
   type FileResponse,
   type SessionStateMessage,
+  type SshAuthMethod,
 } from "./protocol";
 
 type ConnectionStatus = "idle" | "connecting" | "connected" | "closed" | "error";
 
 const terminalHost = ref<HTMLDivElement | null>(null);
 const connectDialog = ref<HTMLDialogElement | null>(null);
+const knownHostsDialog = ref<HTMLDialogElement | null>(null);
+const promptDialog = ref<HTMLDialogElement | null>(null);
+const confirmDialog = ref<HTMLDialogElement | null>(null);
+const promptInputEl = ref<HTMLInputElement | null>(null);
 const mobileSessionsOpen = ref(false);
 const mobileInspectorOpen = ref(false);
 const status = ref<ConnectionStatus>("connecting");
@@ -56,6 +66,8 @@ const activePort = ref(22);
 const activeUser = ref("demo");
 const hostFingerprint = ref<string | null>(null);
 const demoSession = ref(true);
+const activeProtocol = ref<ConnectionProtocol>("demo");
+const activeAuthMethod = ref<SshAuthMethod>("password");
 const terminalSize = ref({ cols: 120, rows: 36 });
 const toast = ref<string | null>(null);
 const lastSequence = ref(0);
@@ -67,12 +79,35 @@ const filesLoading = ref(false);
 const fileError = ref<string | null>(null);
 const transferLabel = ref<string | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
+const profileImportInput = ref<HTMLInputElement | null>(null);
+const gatewayToken = ref("");
+const savedProfiles = ref<SessionProfile[]>([]);
+const knownHosts = ref<KnownHost[]>([]);
+const knownHostsError = ref<string | null>(null);
+const formError = ref<string | null>(null);
+const activePolicy = ref<"strict" | "trust_on_first_use">("strict");
+const activeFingerprint = ref("");
+const activeTerminal = ref("xterm-256color");
+const promptInput = ref("");
+const promptRequest = ref<{
+  title: string;
+  resolve: (value: string | null) => void;
+} | null>(null);
+const confirmRequest = ref<{
+  title: string;
+  message: string;
+  resolve: (value: boolean) => void;
+} | null>(null);
 
 const form = ref({
+  protocol: "ssh" as ConnectionProtocol,
+  authMethod: "password" as SshAuthMethod,
   host: "",
   port: 22,
   username: "root",
   password: "",
+  privateKey: "",
+  passphrase: "",
   token: "",
   terminal: "xterm-256color",
   policy: "strict" as "strict" | "trust_on_first_use",
@@ -95,8 +130,48 @@ interface PendingDownload {
   received: number;
 }
 
+interface SessionProfile {
+  id: string;
+  name: string;
+  folder?: string;
+  tags: string[];
+  protocol: ConnectionProtocol;
+  host: string;
+  port: number;
+  username: string;
+  auth_method: SshAuthMethod;
+  host_key_policy: "strict" | "trust_on_first_use";
+  expected_fingerprint?: string;
+  terminal: string;
+  cols: number;
+  rows: number;
+  created_unix: number;
+  updated_unix: number;
+}
+
+interface AndroidDownloadBridge {
+  beginDownload(name: string): boolean;
+  appendChunk(base64: string): boolean;
+  finishDownload(): string;
+  abortDownload(): void;
+}
+
+interface KnownHost {
+  host: string;
+  port: number;
+  fingerprint: string;
+  recorded_unix: number;
+}
+
+declare global {
+  interface Window {
+    AndroidCrtDownloads?: AndroidDownloadBridge;
+  }
+}
+
 const pendingDownloads = new Map<number, PendingDownload>();
 const pendingUploads = new Map<number, Uint8Array>();
+const cancelledTransfers = new Set<number>();
 const MAX_FILE_TRANSFER_LEN = 64 * 1024 * 1024;
 const FILE_CHUNK_SIZE = 64 * 1024;
 
@@ -117,9 +192,27 @@ const statusLabel = computed(() => {
 
 const statusClass = computed(() => `status-${status.value}`);
 const endpointLabel = computed(() =>
-  demoSession.value ? "ai-crt://demo" : `${activeUser.value}@${activeHost.value}:${activePort.value}`,
+  demoSession.value
+    ? "ai-crt://demo"
+    : activeProtocol.value === "telnet"
+      ? `telnet://${activeHost.value}:${activePort.value}`
+      : `${activeUser.value}@${activeHost.value}:${activePort.value}`,
 );
 const sizeLabel = computed(() => `${terminalSize.value.cols} x ${terminalSize.value.rows}`);
+const canSaveProfile = computed(
+  () => !demoSession.value && status.value === "connected",
+);
+const transportDetail = computed(() => {
+  if (demoSession.value) {
+    return "Protocol validation";
+  }
+  if (activeProtocol.value === "telnet") {
+    return "Clear Telnet";
+  }
+  return activeAuthMethod.value === "public_key"
+    ? "Public key authentication"
+    : "Password authentication";
+});
 
 function socketUrl(): string {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -157,6 +250,381 @@ function showToast(message: string) {
   }, 6000);
 }
 
+function showConnectError(message: string) {
+  formError.value = message;
+  showToast(message);
+}
+
+function newUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+async function saveWithAndroidBridge(
+  bridge: AndroidDownloadBridge,
+  chunks: Uint8Array[],
+  filename: string,
+): Promise<string> {
+  if (!bridge.beginDownload(filename)) {
+    throw new Error("Android could not create the download file");
+  }
+  try {
+    for (const chunk of chunks) {
+      for (let offset = 0; offset < chunk.length; offset += 32 * 1024) {
+        const slice = chunk.subarray(offset, offset + 32 * 1024);
+        let binary = "";
+        for (let index = 0; index < slice.length; index += 0x8000) {
+          binary += String.fromCharCode(...slice.subarray(index, index + 0x8000));
+        }
+        if (!bridge.appendChunk(window.btoa(binary))) {
+          throw new Error("Android ran out of space or rejected the download");
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+      }
+    }
+    const savedPath = bridge.finishDownload();
+    if (!savedPath) {
+      throw new Error("Android did not finalize the download");
+    }
+    return savedPath;
+  } catch (error) {
+    bridge.abortDownload();
+    throw error;
+  }
+}
+
+// The Android bridge holds a single open output file, so saves must not
+// overlap (for example a file download finishing while a profile export runs).
+let androidSaveChain: Promise<void> = Promise.resolve();
+
+function enqueueAndroidSave(
+  bridge: AndroidDownloadBridge,
+  chunks: Uint8Array[],
+  filename: string,
+): Promise<string> {
+  const run = androidSaveChain.then(() => saveWithAndroidBridge(bridge, chunks, filename));
+  androidSaveChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function appPrompt(title: string, defaultValue = ""): Promise<string | null> {
+  return new Promise((resolve) => {
+    promptInput.value = defaultValue;
+    promptRequest.value = { title, resolve };
+    void nextTick(() => {
+      promptDialog.value?.showModal();
+      promptInputEl.value?.focus();
+      promptInputEl.value?.select();
+    });
+  });
+}
+
+function submitPrompt() {
+  const request = promptRequest.value;
+  if (!request) {
+    return;
+  }
+  promptDialog.value?.close();
+  promptRequest.value = null;
+  request.resolve(promptInput.value);
+}
+
+function cancelPrompt() {
+  const request = promptRequest.value;
+  if (!request) {
+    return;
+  }
+  promptDialog.value?.close();
+  promptRequest.value = null;
+  request.resolve(null);
+}
+
+function appConfirm(title: string, message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    confirmRequest.value = { title, message, resolve };
+    void nextTick(() => {
+      confirmDialog.value?.showModal();
+    });
+  });
+}
+
+function resolveConfirm(confirmed: boolean) {
+  const request = confirmRequest.value;
+  if (!request) {
+    return;
+  }
+  confirmDialog.value?.close();
+  confirmRequest.value = null;
+  request.resolve(confirmed);
+}
+
+function apiHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (gatewayToken.value) {
+    headers["x-ai-crt-token"] = gatewayToken.value;
+  }
+  return headers;
+}
+
+async function apiErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { message?: string };
+    return body.message || `${response.status} ${response.statusText}`;
+  } catch {
+    return `${response.status} ${response.statusText}`;
+  }
+}
+
+async function loadProfiles() {
+  try {
+    const response = await fetch("/api/v1/profiles", {
+      headers: apiHeaders(),
+    });
+    if (!response.ok) {
+      return;
+    }
+    const body = (await response.json()) as { profiles: SessionProfile[] };
+    savedProfiles.value = body.profiles || [];
+  } catch {
+    // Profile persistence is optional when the gateway is offline.
+  }
+}
+
+async function exportProfiles() {
+  try {
+    const response = await fetch("/api/v1/profiles/export", {
+      headers: apiHeaders(),
+    });
+    if (!response.ok) {
+      showToast(`Export failed: ${await apiErrorMessage(response)}`);
+      return;
+    }
+    const body = (await response.json()) as { json: string };
+    const filename = `ai-crt-profiles-${new Date().toISOString().slice(0, 10)}.json`;
+    const androidBridge = window.AndroidCrtDownloads;
+    if (androidBridge) {
+      const savedPath = await enqueueAndroidSave(
+        androidBridge,
+        [new TextEncoder().encode(body.json)],
+        filename,
+      );
+      showToast(`Exported ${savedProfiles.value.length} sessions to ${savedPath}`);
+      return;
+    }
+    const blob = new Blob([body.json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Exported ${savedProfiles.value.length} sessions`);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "Unable to export sessions");
+  }
+}
+
+function chooseProfileImport() {
+  profileImportInput.value?.click();
+}
+
+async function importProfiles(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) {
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    showToast("Profile imports are limited to 2 MiB");
+    return;
+  }
+  try {
+    const json = await file.text();
+    const response = await fetch("/api/v1/profiles/import", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...apiHeaders(),
+      },
+      body: JSON.stringify({ json, replace: false }),
+    });
+    if (!response.ok) {
+      showToast(`Import failed: ${await apiErrorMessage(response)}`);
+      return;
+    }
+    const result = (await response.json()) as { imported: number };
+    await loadProfiles();
+    showToast(`Imported ${result.imported} sessions`);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "Unable to import sessions");
+  }
+}
+
+async function saveCurrentProfile() {
+  if (demoSession.value || status.value !== "connected") {
+    return;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const existing = savedProfiles.value.find(
+    (profile) =>
+      profile.protocol === activeProtocol.value &&
+      profile.host === activeHost.value &&
+      profile.port === activePort.value &&
+      profile.username === activeUser.value,
+  );
+  const profile: SessionProfile = {
+    id: existing?.id || newUuid(),
+    name: existing?.name || activeHost.value,
+    folder: existing?.folder,
+    tags: existing?.tags || [],
+    protocol: activeProtocol.value,
+    host: activeHost.value,
+    port: activePort.value,
+    username: activeUser.value,
+    auth_method: activeAuthMethod.value,
+    host_key_policy: activePolicy.value,
+    expected_fingerprint: activeFingerprint.value.trim() || undefined,
+    terminal: activeTerminal.value.trim() || "xterm-256color",
+    cols: terminalSize.value.cols,
+    rows: terminalSize.value.rows,
+    created_unix: existing?.created_unix || now,
+    updated_unix: now,
+  };
+  try {
+    const response = await fetch("/api/v1/profiles", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...apiHeaders(),
+      },
+      body: JSON.stringify(profile),
+    });
+    if (!response.ok) {
+      showToast(`Save failed: ${await apiErrorMessage(response)}`);
+      return;
+    }
+    await loadProfiles();
+    showToast("Session saved");
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "Unable to save session");
+  }
+}
+
+async function deleteProfile(profile: SessionProfile) {
+  if (!(await appConfirm("Delete saved session", `Delete saved session "${profile.name}"?`))) {
+    return;
+  }
+  try {
+    const response = await fetch(`/api/v1/profiles/${profile.id}`, {
+      method: "DELETE",
+      headers: apiHeaders(),
+    });
+    if (!response.ok) {
+      showToast(`Delete failed: ${await apiErrorMessage(response)}`);
+      return;
+    }
+    savedProfiles.value = savedProfiles.value.filter((item) => item.id !== profile.id);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "Unable to delete session");
+  }
+}
+
+function openProfile(profile: SessionProfile) {
+  form.value.protocol = profile.protocol;
+  form.value.host = profile.host;
+  form.value.port = profile.port;
+  form.value.username = profile.username;
+  form.value.authMethod = profile.auth_method || "password";
+  form.value.password = "";
+  form.value.privateKey = "";
+  form.value.passphrase = "";
+  form.value.terminal = profile.terminal || "xterm-256color";
+  form.value.policy = profile.host_key_policy || "strict";
+  form.value.fingerprint = profile.expected_fingerprint || "";
+  form.value.token = gatewayToken.value;
+  openConnectDialog();
+}
+
+async function loadKnownHosts(showError = false) {
+  try {
+    const response = await fetch("/api/v1/known-hosts", {
+      headers: apiHeaders(),
+    });
+    if (!response.ok) {
+      const message = await apiErrorMessage(response);
+      knownHostsError.value = message;
+      if (showError) {
+        showToast(`Host keys unavailable: ${message}`);
+      }
+      return;
+    }
+    const body = (await response.json()) as { hosts: KnownHost[] };
+    knownHosts.value = body.hosts || [];
+    knownHostsError.value = null;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unable to load host keys";
+    knownHostsError.value = message;
+    if (showError) {
+      showToast(message);
+    }
+  }
+}
+
+async function openKnownHosts() {
+  await loadKnownHosts(true);
+  knownHostsDialog.value?.showModal();
+}
+
+async function deleteKnownHost(entry: KnownHost) {
+  if (
+    !(await appConfirm(
+      "Forget host key",
+      `Forget the host key for ${entry.host}:${entry.port}?`,
+    ))
+  ) {
+    return;
+  }
+  const query = new URLSearchParams({
+    host: entry.host,
+    port: String(entry.port),
+  });
+  try {
+    const response = await fetch(`/api/v1/known-hosts?${query}`, {
+      method: "DELETE",
+      headers: apiHeaders(),
+    });
+    if (!response.ok) {
+      showToast(`Delete failed: ${await apiErrorMessage(response)}`);
+      return;
+    }
+    knownHosts.value = knownHosts.value.filter(
+      (host) => host.host !== entry.host || host.port !== entry.port,
+    );
+    showToast("Host key forgotten");
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "Unable to delete host key");
+  }
+}
+
 function nextFileRequestId(): number {
   fileRequestSequence =
     fileRequestSequence >= 0xffff_ffff ? 1000 : fileRequestSequence + 1;
@@ -178,6 +646,7 @@ function resetFileBrowser(keepPath = false) {
   transferLabel.value = null;
   pendingDownloads.clear();
   pendingUploads.clear();
+  cancelledTransfers.clear();
 }
 
 function loadFiles(path = filePath.value) {
@@ -215,8 +684,85 @@ function parentPath(path: string): string {
   return trimmed.slice(0, separator);
 }
 
+function remoteChildPath(directory: string, name: string): string {
+  const base = directory.replace(/\/+$/, "");
+  if (base === "" || base === ".") {
+    return name;
+  }
+  if (base === "/") {
+    return `/${name}`;
+  }
+  return `${base}/${name}`;
+}
+
+function validLeafName(value: string | null): string | null {
+  const name = value?.trim() || "";
+  if (
+    !name ||
+    name === "." ||
+    name === ".." ||
+    name.length > 255 ||
+    /[\/\0]/.test(name)
+  ) {
+    showToast("Name must be 1-255 characters without path separators");
+    return null;
+  }
+  return name;
+}
+
 function loadParentDirectory() {
   loadFiles(parentPath(filePath.value));
+}
+
+async function createDirectory() {
+  if (!sftpAvailable.value || status.value !== "connected") {
+    return;
+  }
+  const name = validLeafName(await appPrompt("New folder name"));
+  if (!name) {
+    return;
+  }
+  sendFileCommand({
+    action: "mkdir",
+    request_id: nextFileRequestId(),
+    path: remoteChildPath(filePath.value, name),
+  });
+}
+
+async function renameSelected() {
+  const entry = selectedFile.value;
+  if (!entry || !sftpAvailable.value) {
+    return;
+  }
+  const name = validLeafName(await appPrompt("Rename to", entry.name));
+  if (!name || name === entry.name) {
+    return;
+  }
+  sendFileCommand({
+    action: "rename",
+    request_id: nextFileRequestId(),
+    from: entry.path,
+    to: remoteChildPath(filePath.value, name),
+  });
+}
+
+async function deleteSelected() {
+  const entry = selectedFile.value;
+  if (!entry || !sftpAvailable.value) {
+    return;
+  }
+  if (!(await appConfirm("Delete remote item", `Delete remote ${entry.kind} "${entry.name}"?`))) {
+    return;
+  }
+  sendFileCommand({
+    action: "remove",
+    request_id: nextFileRequestId(),
+    path: entry.path,
+  });
+}
+
+function selectFileEntry(entry: FileEntry) {
+  selectedFile.value = entry;
 }
 
 function openFileEntry(entry: FileEntry) {
@@ -224,6 +770,13 @@ function openFileEntry(entry: FileEntry) {
     loadFiles(entry.path);
   } else {
     selectedFile.value = entry;
+  }
+}
+
+function openSelectedDirectory() {
+  const entry = selectedFile.value;
+  if (entry?.kind === "directory") {
+    loadFiles(entry.path);
   }
 }
 
@@ -280,8 +833,7 @@ async function beginUpload(event: Event) {
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   const requestId = nextFileRequestId();
-  const directory = filePath.value === "." ? "" : filePath.value.replace(/\/+$/, "");
-  const targetPath = `${directory}/${file.name}`.replace(/^\/\//, "/");
+  const targetPath = remoteChildPath(filePath.value, file.name);
   pendingUploads.set(requestId, bytes);
   transferLabel.value = `Uploading ${file.name}`;
   if (
@@ -306,18 +858,28 @@ async function sendUploadChunks(requestId: number) {
   }
   let offset = 0;
   while (offset < bytes.length) {
+    if (!pendingUploads.has(requestId) || cancelledTransfers.has(requestId)) {
+      cancelledTransfers.delete(requestId);
+      return;
+    }
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       pendingUploads.delete(requestId);
+      cancelledTransfers.delete(requestId);
       transferLabel.value = null;
       fileError.value = "session transport closed during upload";
       return;
     }
     while (socket.bufferedAmount > 1024 * 1024) {
+      if (!pendingUploads.has(requestId) || cancelledTransfers.has(requestId)) {
+        cancelledTransfers.delete(requestId);
+        return;
+      }
       await new Promise((resolve) => window.setTimeout(resolve, 10));
     }
     const chunk = bytes.slice(offset, offset + FILE_CHUNK_SIZE);
     if (!sendFrame(FrameKind.FileProgress, chunk, requestId)) {
       pendingUploads.delete(requestId);
+      cancelledTransfers.delete(requestId);
       transferLabel.value = null;
       return;
     }
@@ -326,22 +888,44 @@ async function sendUploadChunks(requestId: number) {
     await new Promise((resolve) => window.setTimeout(resolve, 0));
   }
   pendingUploads.delete(requestId);
+  cancelledTransfers.delete(requestId);
   sendFileCommand({ action: "upload_finish", request_id: requestId });
 }
 
-function completeDownload(requestId: number) {
+async function completeDownload(requestId: number) {
   const transfer = pendingDownloads.get(requestId);
   if (!transfer) {
     return;
   }
   pendingDownloads.delete(requestId);
+  cancelledTransfers.delete(requestId);
+  if (transfer.received !== transfer.size) {
+    transferLabel.value = null;
+    fileError.value = `Download size mismatch: received ${transfer.received} of ${transfer.size} bytes`;
+    showToast(fileError.value);
+    return;
+  }
+  const filename = transfer.path.split("/").filter(Boolean).pop() || "download.bin";
+  const androidBridge = window.AndroidCrtDownloads;
+  if (androidBridge) {
+    try {
+      const savedPath = await enqueueAndroidSave(androidBridge, transfer.chunks, filename);
+      transferLabel.value = null;
+      showToast(`Saved to ${savedPath}`);
+    } catch (error) {
+      transferLabel.value = null;
+      fileError.value = error instanceof Error ? error.message : "Android download failed";
+      showToast(fileError.value);
+    }
+    return;
+  }
   const blob = new Blob(transfer.chunks as BlobPart[], {
     type: "application/octet-stream",
   });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = transfer.path.split("/").filter(Boolean).pop() || "download.bin";
+  anchor.download = filename;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
@@ -353,6 +937,7 @@ function handleFileResponse(response: FileResponse) {
   if (!response.ok) {
     pendingDownloads.delete(response.request_id);
     pendingUploads.delete(response.request_id);
+    cancelledTransfers.add(response.request_id);
     filesLoading.value = false;
     transferLabel.value = null;
     fileError.value = response.error || "file operation failed";
@@ -378,17 +963,20 @@ function handleFileResponse(response: FileResponse) {
       });
       break;
     case "download_complete":
-      completeDownload(response.request_id);
+      void completeDownload(response.request_id);
       break;
     case "upload_ready":
       void sendUploadChunks(response.request_id);
       break;
     case "upload_complete":
+      cancelledTransfers.delete(response.request_id);
       transferLabel.value = null;
       loadFiles(filePath.value);
       break;
     case "cancel":
-      pendingUploads.delete(response.request_id);
+      if (pendingUploads.delete(response.request_id)) {
+        cancelledTransfers.add(response.request_id);
+      }
       pendingDownloads.delete(response.request_id);
       transferLabel.value = null;
       break;
@@ -451,10 +1039,16 @@ async function openConnection(request: ConnectRequest) {
   resetFileBrowser();
   status.value = "connecting";
   statusMessage.value = request.host === "demo" ? "Opening demo session" : `Connecting to ${request.host}`;
-  demoSession.value = request.host === "demo";
+  activeProtocol.value = request.protocol || "ssh";
+  demoSession.value = activeProtocol.value === "demo" || request.host === "demo";
   activeHost.value = request.host;
   activePort.value = request.port;
   activeUser.value = request.username;
+  activeAuthMethod.value = request.auth_method || "password";
+  activePolicy.value =
+    request.host_key_policy === "trust_on_first_use" ? "trust_on_first_use" : "strict";
+  activeFingerprint.value = request.expected_fingerprint || "";
+  activeTerminal.value = request.terminal || "xterm-256color";
   hostFingerprint.value = request.expected_fingerprint || null;
   resetTerminal();
   await nextTick();
@@ -520,19 +1114,33 @@ function handleFrame(frame: DecodedFrame) {
         return;
       }
       status.value = "connected";
-      statusMessage.value = result.demo ? "Demo shell" : "SSH2 encrypted session";
+      activeProtocol.value = result.protocol || activeProtocol.value;
+      statusMessage.value = result.demo
+        ? "Demo shell"
+        : activeProtocol.value === "telnet"
+          ? "Telnet session"
+          : "SSH2 encrypted session";
       hostFingerprint.value = result.host_fingerprint || null;
       sftpAvailable.value = Boolean(result.sftp_available);
       if (result.demo) {
         activeUser.value = "demo";
         activeHost.value = "demo";
         activePort.value = 0;
-      } else if (sftpAvailable.value) {
-        resetFileBrowser();
-        loadFiles(".");
+      } else {
+        void loadProfiles();
+        void loadKnownHosts();
+        if (sftpAvailable.value) {
+          resetFileBrowser();
+          loadFiles(".");
+        }
       }
-      connectDialog.value?.close();
-      terminal?.focus();
+      formError.value = null;
+      if (!connectDialog.value?.open) {
+        form.value.password = "";
+        form.value.privateKey = "";
+        form.value.passphrase = "";
+        terminal?.focus();
+      }
       break;
     }
     case FrameKind.PtyOutput:
@@ -600,7 +1208,12 @@ function closeSocket() {
 async function connectDemo() {
   connectDialog.value?.close();
   mobileSessionsOpen.value = false;
+  const token = (gatewayToken.value || form.value.token).trim();
+  if (token) {
+    gatewayToken.value = token;
+  }
   await openConnection({
+    protocol: "demo",
     host: "demo",
     port: 0,
     username: "demo",
@@ -608,42 +1221,70 @@ async function connectDemo() {
     rows: currentSize().rows,
     terminal: "xterm-256color",
     host_key_policy: "trust_on_first_use",
+    ...(token ? { auth_token: token } : {}),
   });
 }
 
 async function connectFromForm() {
+  formError.value = null;
+  const protocol = form.value.protocol;
   const host = form.value.host.trim();
   if (!host) {
-    showToast("Host is required");
+    showConnectError("Host is required");
     return;
   }
   if (!Number.isInteger(form.value.port) || form.value.port < 1 || form.value.port > 65535) {
-    showToast("Port must be between 1 and 65535");
+    showConnectError("Port must be between 1 and 65535");
     return;
   }
-  if (form.value.policy === "strict" && !form.value.fingerprint.trim()) {
-    showToast("Strict host-key policy requires a SHA-256 fingerprint");
+  if (
+    protocol === "ssh" &&
+    form.value.policy === "strict" &&
+    !form.value.fingerprint.trim()
+  ) {
+    showConnectError("Strict host-key policy requires a SHA-256 fingerprint");
     return;
   }
-  if (!form.value.username.trim() || !form.value.password) {
-    showToast("Username and password are required");
-    return;
+  if (protocol === "ssh") {
+    if (!form.value.username.trim()) {
+      showConnectError("Username is required");
+      return;
+    }
+    if (form.value.authMethod === "password" && !form.value.password) {
+      showConnectError("Password is required");
+      return;
+    }
+    if (form.value.authMethod === "public_key" && !form.value.privateKey.trim()) {
+      showConnectError("Private key is required");
+      return;
+    }
   }
   const size = currentSize();
+  const token = form.value.token.trim();
   const request: ConnectRequest = {
+    protocol,
+    auth_method: form.value.authMethod,
     host,
     port: form.value.port,
-    username: form.value.username.trim(),
-    password: form.value.password,
+    username: protocol === "ssh" ? form.value.username.trim() : "",
     cols: size.cols,
     rows: size.rows,
     terminal: form.value.terminal.trim() || "xterm-256color",
     host_key_policy: form.value.policy,
   };
-  if (form.value.token) {
-    request.auth_token = form.value.token;
+  if (protocol === "ssh" && form.value.authMethod === "password") {
+    request.password = form.value.password;
+  } else if (protocol === "ssh") {
+    request.private_key = form.value.privateKey;
+    if (form.value.passphrase) {
+      request.passphrase = form.value.passphrase;
+    }
   }
-  if (form.value.fingerprint.trim()) {
+  if (token) {
+    request.auth_token = token;
+  }
+  gatewayToken.value = token;
+  if (protocol === "ssh" && form.value.fingerprint.trim()) {
     request.expected_fingerprint = form.value.fingerprint.trim();
   }
   connectDialog.value?.close();
@@ -651,7 +1292,16 @@ async function connectFromForm() {
   await openConnection(request);
 }
 
+function onProtocolChange() {
+  if (form.value.protocol === "telnet" && form.value.port === 22) {
+    form.value.port = 23;
+  } else if (form.value.protocol === "ssh" && form.value.port === 23) {
+    form.value.port = 22;
+  }
+}
+
 function openConnectDialog() {
+  formError.value = null;
   connectDialog.value?.showModal();
   mobileSessionsOpen.value = false;
   nextTick(() => {
@@ -730,6 +1380,7 @@ onMounted(async () => {
     }
   }, 20_000);
   await connectDemo();
+  void loadProfiles();
 });
 
 onBeforeUnmount(() => {
@@ -828,7 +1479,96 @@ onBeforeUnmount(() => {
           </button>
         </nav>
 
+        <section class="saved-sessions" aria-label="Saved sessions">
+          <div class="saved-heading">
+            <span>Saved sessions</span>
+            <div class="saved-tools">
+              <button
+                class="mini-button"
+                type="button"
+                aria-label="Known hosts"
+                title="Known hosts"
+                @click="openKnownHosts"
+              >
+                <KeyRound :size="13" />
+              </button>
+              <button
+                class="mini-button"
+                type="button"
+                aria-label="Import saved sessions"
+                title="Import sessions"
+                @click="chooseProfileImport"
+              >
+                <Upload :size="13" />
+              </button>
+              <button
+                class="mini-button"
+                type="button"
+                aria-label="Export saved sessions"
+                title="Export sessions"
+                :disabled="savedProfiles.length === 0"
+                @click="exportProfiles"
+              >
+                <Download :size="13" />
+              </button>
+            </div>
+          </div>
+          <div v-if="savedProfiles.length === 0" class="saved-empty">
+            No saved sessions
+          </div>
+          <div v-else class="saved-list">
+            <div
+              v-for="profile in savedProfiles"
+              :key="profile.id"
+              class="saved-row"
+            >
+              <button
+                class="session-item saved-item"
+                type="button"
+                :title="`Open ${profile.name}`"
+                @click="openProfile(profile)"
+              >
+                <span class="session-icon">
+                  <Server v-if="profile.protocol === 'ssh'" :size="15" />
+                  <SquareTerminal v-else :size="15" />
+                </span>
+                <span class="session-copy">
+                  <span class="session-name">{{ profile.name }}</span>
+                  <span class="session-meta">
+                    {{ profile.protocol.toUpperCase() }} · {{ profile.host }}:{{ profile.port }}
+                  </span>
+                </span>
+              </button>
+              <button
+                class="mini-button saved-delete"
+                type="button"
+                :aria-label="`Delete ${profile.name}`"
+                :title="`Delete ${profile.name}`"
+                @click="deleteProfile(profile)"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
+          </div>
+          <input
+            ref="profileImportInput"
+            class="visually-hidden"
+            type="file"
+            accept="application/json,.json"
+            @change="importProfiles"
+          />
+        </section>
+
         <div class="sessions-footer">
+          <button
+            class="secondary-action save-session-action"
+            type="button"
+            :disabled="!canSaveProfile"
+            @click="saveCurrentProfile"
+          >
+            <BookmarkPlus :size="15" />
+            Save current session
+          </button>
           <button class="primary-action" type="button" @click="openConnectDialog">
             <Plus :size="16" />
             New connection
@@ -864,7 +1604,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="statusbar-spacer"></span>
           <span class="statusbar-item">UTF-8</span>
-          <span class="statusbar-item">SSH2</span>
+          <span class="statusbar-item">{{ activeProtocol.toUpperCase() }}</span>
           <span class="statusbar-item">{{ sizeLabel }}</span>
         </footer>
       </main>
@@ -901,8 +1641,14 @@ onBeforeUnmount(() => {
           <div class="transport-row">
             <span class="transport-icon"><KeyRound :size="15" /></span>
             <div>
-              <strong>{{ demoSession ? "Demo shell" : "SSH2" }}</strong>
-              <span>{{ demoSession ? "Protocol validation" : "Password authentication" }}</span>
+              <strong>{{
+                demoSession
+                  ? "Demo shell"
+                  : activeProtocol === "telnet"
+                    ? "Telnet"
+                    : "SSH2"
+              }}</strong>
+              <span>{{ transportDetail }}</span>
             </div>
             <CircleCheck :size="16" class="ok-icon" />
           </div>
@@ -936,6 +1682,15 @@ onBeforeUnmount(() => {
               </button>
               <button
                 class="mini-button"
+                aria-label="Open selected directory"
+                title="Open directory"
+                :disabled="!sftpAvailable || selectedFile?.kind !== 'directory' || Boolean(transferLabel)"
+                @click="openSelectedDirectory"
+              >
+                <FolderOpen :size="14" />
+              </button>
+              <button
+                class="mini-button"
                 aria-label="Upload file"
                 title="Upload"
                 :disabled="!sftpAvailable || Boolean(transferLabel)"
@@ -951,6 +1706,33 @@ onBeforeUnmount(() => {
                 @click="downloadSelected"
               >
                 <Download :size="14" />
+              </button>
+              <button
+                class="mini-button"
+                aria-label="Create folder"
+                title="Create folder"
+                :disabled="!sftpAvailable || filesLoading || Boolean(transferLabel)"
+                @click="createDirectory"
+              >
+                <FolderPlus :size="14" />
+              </button>
+              <button
+                class="mini-button"
+                aria-label="Rename selected item"
+                title="Rename"
+                :disabled="!selectedFile || Boolean(transferLabel)"
+                @click="renameSelected"
+              >
+                <Pencil :size="14" />
+              </button>
+              <button
+                class="mini-button"
+                aria-label="Delete selected item"
+                title="Delete"
+                :disabled="!selectedFile || Boolean(transferLabel)"
+                @click="deleteSelected"
+              >
+                <Trash2 :size="14" />
               </button>
             </div>
           </div>
@@ -983,7 +1765,8 @@ onBeforeUnmount(() => {
               class="file-row"
               :class="{ selected: selectedFile?.path === entry.path }"
               :title="entry.path"
-              @click="openFileEntry(entry)"
+              @click="selectFileEntry(entry)"
+              @dblclick="openFileEntry(entry)"
             >
               <span class="file-kind" :class="`kind-${entry.kind}`">
                 <FolderOpen v-if="entry.kind === 'directory'" :size="15" />
@@ -1012,7 +1795,7 @@ onBeforeUnmount(() => {
       <form method="dialog" class="connect-form" @submit.prevent="connectFromForm">
         <div class="dialog-heading">
           <div>
-            <span class="eyebrow">SSH2</span>
+            <span class="eyebrow">{{ form.protocol === "telnet" ? "TELNET" : "SSH2" }}</span>
             <h2>New connection</h2>
           </div>
           <button type="button" class="icon-button" aria-label="Close" @click="connectDialog?.close()">
@@ -1031,15 +1814,53 @@ onBeforeUnmount(() => {
           </label>
         </div>
 
-        <div class="form-grid two">
+        <div
+          class="form-grid two"
+          :class="{ 'single-column': form.protocol === 'telnet' }"
+        >
           <label class="field">
-            <span>Username</span>
-            <input v-model.trim="form.username" autocomplete="username" />
+            <span>Protocol</span>
+            <select v-model="form.protocol" @change="onProtocolChange">
+              <option value="ssh">SSH2</option>
+              <option value="telnet">Telnet</option>
+            </select>
           </label>
+          <label v-if="form.protocol === 'ssh'" class="field">
+            <span>Username</span>
+            <input
+              v-model.trim="form.username"
+              autocomplete="username"
+            />
+          </label>
+        </div>
+
+        <div v-if="form.protocol === 'ssh'" class="form-grid single-column">
           <label class="field">
+            <span>Authentication</span>
+            <select v-model="form.authMethod">
+              <option value="password">Password</option>
+              <option value="public_key">Public key</option>
+            </select>
+          </label>
+          <label v-if="form.authMethod === 'password'" class="field">
             <span>Password</span>
             <input v-model="form.password" type="password" autocomplete="current-password" />
           </label>
+          <template v-else>
+            <label class="field">
+              <span>Private key</span>
+              <textarea
+                v-model="form.privateKey"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+              ></textarea>
+            </label>
+            <label class="field">
+              <span>Passphrase</span>
+              <input v-model="form.passphrase" type="password" autocomplete="off" />
+            </label>
+          </template>
         </div>
 
         <details class="advanced">
@@ -1052,14 +1873,14 @@ onBeforeUnmount(() => {
               <span>Terminal</span>
               <input v-model.trim="form.terminal" autocomplete="off" />
             </label>
-            <label class="field">
+            <label v-if="form.protocol === 'ssh'" class="field">
               <span>Host key policy</span>
               <select v-model="form.policy">
                 <option value="strict">Strict</option>
                 <option value="trust_on_first_use">Trust on first use</option>
               </select>
             </label>
-            <label class="field fingerprint-field">
+            <label v-if="form.protocol === 'ssh'" class="field fingerprint-field">
               <span>Expected SHA-256 fingerprint</span>
               <input
                 v-model.trim="form.fingerprint"
@@ -1075,6 +1896,8 @@ onBeforeUnmount(() => {
           </div>
         </details>
 
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+
         <div class="dialog-actions">
           <button type="button" class="secondary-action" @click="connectDemo">
             <SquareTerminal :size="16" />
@@ -1086,6 +1909,124 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </form>
+    </dialog>
+
+    <dialog ref="knownHostsDialog" class="connect-dialog known-hosts-dialog">
+      <div class="connect-form">
+        <div class="dialog-heading">
+          <div>
+            <span class="eyebrow">TRUST STORE</span>
+            <h2>Known hosts</h2>
+          </div>
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="Close"
+            @click="knownHostsDialog?.close()"
+          >
+            <X :size="18" />
+          </button>
+        </div>
+        <p class="dialog-note">
+          Host keys are pinned after the first verified connection. Forgetting a
+          key makes the next connection verify the host again.
+        </p>
+        <p v-if="knownHostsError" class="form-error" role="alert">
+          Host keys unavailable: {{ knownHostsError }}
+        </p>
+        <div v-else-if="knownHosts.length === 0" class="saved-empty">
+          No pinned host keys yet
+        </div>
+        <div v-else class="known-hosts-list" role="list">
+          <div
+            v-for="entry in knownHosts"
+            :key="`${entry.host}:${entry.port}`"
+            class="known-host-row"
+            role="listitem"
+          >
+            <span class="known-host-copy">
+              <span class="known-host-name">{{ entry.host }}:{{ entry.port }}</span>
+              <span class="known-host-fingerprint">SHA256:{{ entry.fingerprint }}</span>
+            </span>
+            <button
+              class="mini-button known-host-delete"
+              type="button"
+              :aria-label="`Forget ${entry.host}:${entry.port}`"
+              :title="`Forget ${entry.host}:${entry.port}`"
+              @click="deleteKnownHost(entry)"
+            >
+              <Trash2 :size="13" />
+            </button>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="secondary-action" @click="knownHostsDialog?.close()">
+            Close
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog
+      ref="promptDialog"
+      class="connect-dialog prompt-dialog"
+      @cancel.prevent="cancelPrompt"
+    >
+      <form class="connect-form" @submit.prevent="submitPrompt">
+        <div class="dialog-heading">
+          <div>
+            <span class="eyebrow">INPUT</span>
+            <h2>{{ promptRequest?.title }}</h2>
+          </div>
+        </div>
+        <label class="field">
+          <span>Name</span>
+          <input
+            ref="promptInputEl"
+            v-model="promptInput"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <div class="dialog-actions">
+          <button type="button" class="secondary-action" @click="cancelPrompt">
+            Cancel
+          </button>
+          <button type="submit" class="primary-action confirm">OK</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog
+      ref="confirmDialog"
+      class="connect-dialog prompt-dialog"
+      @cancel.prevent="resolveConfirm(false)"
+    >
+      <div class="connect-form">
+        <div class="dialog-heading">
+          <div>
+            <span class="eyebrow">CONFIRM</span>
+            <h2>{{ confirmRequest?.title }}</h2>
+          </div>
+        </div>
+        <p class="dialog-note">{{ confirmRequest?.message }}</p>
+        <div class="dialog-actions">
+          <button
+            type="button"
+            class="secondary-action"
+            @click="resolveConfirm(false)"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="primary-action danger"
+            @click="resolveConfirm(true)"
+          >
+            Confirm
+          </button>
+        </div>
+      </div>
     </dialog>
 
     <Transition name="toast">

@@ -1,13 +1,19 @@
 mod demo;
 mod files;
+mod known_hosts;
+mod profiles;
 mod ws;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use ai_crt_store::{KnownHostStore, ProfileStore};
 use anyhow::{Context, Result};
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
@@ -15,19 +21,45 @@ use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
 
+/// A 2 MiB profile export grows when JSON-encoded into the import envelope,
+/// so the import route needs more room than Axum's 2 MiB default body limit.
+const MAX_IMPORT_BODY_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) auth_token: Option<Arc<str>>,
     pub(crate) allowed_origins: Arc<Vec<String>>,
+    pub(crate) profile_store: Arc<Mutex<ProfileStore>>,
+    pub(crate) known_host_store: Arc<Mutex<KnownHostStore>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ServerConfig {
     pub bind: SocketAddr,
     pub auth_token: Option<String>,
     pub allow_insecure_public: bool,
     pub web_root: PathBuf,
     pub allowed_origins: Vec<String>,
+    pub profile_store_path: PathBuf,
+    pub known_hosts_path: PathBuf,
+}
+
+impl std::fmt::Debug for ServerConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ServerConfig")
+            .field("bind", &self.bind)
+            .field(
+                "auth_token",
+                &self.auth_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("allow_insecure_public", &self.allow_insecure_public)
+            .field("web_root", &self.web_root)
+            .field("allowed_origins", &self.allowed_origins)
+            .field("profile_store_path", &self.profile_store_path)
+            .field("known_hosts_path", &self.known_hosts_path)
+            .finish()
+    }
 }
 
 #[derive(Serialize)]
@@ -42,7 +74,7 @@ struct InfoResponse {
     name: &'static str,
     version: &'static str,
     protocol_version: u8,
-    capabilities: [&'static str; 5],
+    capabilities: [&'static str; 9],
     platforms: [&'static str; 7],
 }
 
@@ -57,23 +89,49 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         );
     }
 
+    let profile_store = ProfileStore::open(&config.profile_store_path)
+        .with_context(|| format!("failed to open {}", config.profile_store_path.display()))?;
+    let known_host_store = KnownHostStore::open(&config.known_hosts_path)
+        .with_context(|| format!("failed to open {}", config.known_hosts_path.display()))?;
     let state = AppState {
         auth_token: config.auth_token.map(Arc::<str>::from),
         allowed_origins: Arc::new(config.allowed_origins),
+        profile_store: Arc::new(Mutex::new(profile_store)),
+        known_host_store: Arc::new(Mutex::new(known_host_store)),
     };
 
     let mut router = Router::new()
         .route("/api/v1/health", get(health))
         .route("/api/v1/info", get(info))
-        .route("/api/v1/ws/terminal", get(ws::terminal_ws))
-        .with_state(state)
-        .layer(TraceLayer::new_for_http());
+        .route(
+            "/api/v1/profiles",
+            get(profiles::list).post(profiles::upsert),
+        )
+        .route(
+            "/api/v1/profiles/{id}",
+            axum::routing::delete(profiles::remove),
+        )
+        .route("/api/v1/profiles/export", get(profiles::export))
+        .route(
+            "/api/v1/profiles/import",
+            axum::routing::post(profiles::import)
+                .layer(DefaultBodyLimit::max(MAX_IMPORT_BODY_BYTES)),
+        )
+        .route(
+            "/api/v1/known-hosts",
+            get(known_hosts::list).delete(known_hosts::remove),
+        )
+        .route("/api/v1/ws/terminal", get(ws::terminal_ws));
 
     if config.web_root.join("index.html").is_file() {
         router = router.fallback_service(ServeDir::new(&config.web_root));
     } else {
         router = router.route("/", get(root_info));
     }
+    let router = router
+        .with_state(state)
+        .layer(middleware::from_fn(security_headers))
+        .layer(TraceLayer::new_for_http());
 
     let listener = TcpListener::bind(config.bind)
         .await
@@ -105,6 +163,10 @@ async fn info() -> Json<InfoResponse> {
             "demo-terminal",
             "host-key-verification",
             "web-ui",
+            "ssh-public-key",
+            "telnet",
+            "profile-store",
+            "sftp",
         ],
         platforms: [
             "windows",
@@ -127,4 +189,86 @@ async fn root_info() -> (StatusCode, &'static str) {
 
 async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
+}
+
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    insert_security_headers(response.headers_mut());
+    response
+}
+
+fn insert_security_headers(headers: &mut HeaderMap) {
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; \
+             form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws: wss:; \
+             worker-src 'self'; manifest-src 'self'",
+        ),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_config_debug_redacts_auth_token() {
+        let config = ServerConfig {
+            bind: "127.0.0.1:0".parse().expect("bind address"),
+            auth_token: Some("gateway-secret-token".to_owned()),
+            allow_insecure_public: false,
+            web_root: PathBuf::from("web/dist"),
+            allowed_origins: vec!["http://localhost:5173".to_owned()],
+            profile_store_path: PathBuf::from("data/profiles.json"),
+            known_hosts_path: PathBuf::from("data/known_hosts.json"),
+        };
+        let debug = format!("{config:?}");
+        assert!(debug.contains("<redacted>"));
+        assert!(!debug.contains("gateway-secret-token"));
+    }
+
+    #[test]
+    fn security_headers_are_applied() {
+        let mut headers = HeaderMap::new();
+        insert_security_headers(&mut headers);
+        assert_eq!(
+            headers
+                .get(header::X_CONTENT_TYPE_OPTIONS)
+                .and_then(|value| value.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            headers
+                .get(header::X_FRAME_OPTIONS)
+                .and_then(|value| value.to_str().ok()),
+            Some("DENY")
+        );
+        assert!(headers
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("frame-ancestors 'none'")));
+    }
 }

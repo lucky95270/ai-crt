@@ -10,7 +10,7 @@ use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, watch, Mutex, Semaphore};
 use tokio::time::{self, Instant, MissedTickBehavior};
 
 pub const IAC: u8 = 255;
@@ -35,6 +35,10 @@ pub const TTYPE_SEND: u8 = 1;
 pub const MAX_SUBNEGOTIATION_LEN: usize = 4096;
 const READ_BUFFER_LEN: usize = 8192;
 const OUTBOUND_QUEUE_LEN: usize = 64;
+/// Maximum bytes that may wait in the outbound queue for a slow peer.
+const MAX_OUTBOUND_BYTES: usize = 1024 * 1024;
+/// Larger writes are split so no single message exceeds the byte budget.
+const OUTBOUND_CHUNK_LEN: usize = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TelnetConfig {
@@ -445,13 +449,18 @@ pub struct TelnetReader {
     stream: OwnedReadHalf,
     codec: Arc<Mutex<TelnetCodec>>,
     outbound: mpsc::Sender<Outbound>,
+    outbound_bytes: Arc<Semaphore>,
     events: VecDeque<TelnetEvent>,
+    pending_replies: BytesMut,
     closed: bool,
 }
 
 pub struct TelnetWriter {
     codec: Arc<Mutex<TelnetCodec>>,
     outbound: mpsc::Sender<Outbound>,
+    outbound_bytes: Arc<Semaphore>,
+    close: watch::Sender<bool>,
+    done: watch::Receiver<bool>,
 }
 
 enum Outbound {
@@ -485,24 +494,52 @@ impl TelnetConnection {
         let (read_half, write_half) = stream.into_split();
         let codec = Arc::new(Mutex::new(codec));
         let (outbound, receiver) = mpsc::channel(OUTBOUND_QUEUE_LEN);
-        tokio::spawn(writer_loop(write_half, receiver, keepalive_interval));
+        let outbound_bytes = Arc::new(Semaphore::new(MAX_OUTBOUND_BYTES));
+        let (close, close_rx) = watch::channel(false);
+        let (done, done_rx) = watch::channel(false);
+        tokio::spawn(writer_loop(
+            write_half,
+            receiver,
+            keepalive_interval,
+            Arc::clone(&outbound_bytes),
+            close_rx,
+            done,
+        ));
 
         Ok(Self {
             reader: TelnetReader {
                 stream: read_half,
                 codec: Arc::clone(&codec),
                 outbound: outbound.clone(),
+                outbound_bytes: Arc::clone(&outbound_bytes),
                 events: VecDeque::new(),
+                pending_replies: BytesMut::new(),
                 closed: false,
             },
-            writer: TelnetWriter { codec, outbound },
+            writer: TelnetWriter {
+                codec,
+                outbound,
+                outbound_bytes,
+                close,
+                done: done_rx,
+            },
         })
     }
 }
 
 impl TelnetReader {
+    /// Read the next terminal event.
+    ///
+    /// This future is cancel-safe: parsed events and pending negotiation
+    /// replies stay in `self` until they are fully queued or returned, so
+    /// dropping the future (for example when another `select!` branch wins)
+    /// does not lose terminal output.
     pub async fn next_event(&mut self) -> Result<Option<TelnetEvent>, TelnetError> {
         loop {
+            if !self.pending_replies.is_empty() {
+                self.flush_pending_replies().await?;
+                continue;
+            }
             if let Some(event) = self.events.pop_front() {
                 return Ok(Some(event));
             }
@@ -521,14 +558,34 @@ impl TelnetReader {
                 let mut codec = self.codec.lock().await;
                 codec.feed(&buffer[..count])?
             };
-            if !output.replies.is_empty() {
-                self.outbound
-                    .send(Outbound::Bytes(output.replies))
-                    .await
-                    .map_err(|_| TelnetError::WriterClosed)?;
-            }
+            // Commit parsed results before any further await so a cancelled
+            // future cannot drop them.
             self.events.extend(output.events);
+            if !output.replies.is_empty() {
+                self.pending_replies.extend_from_slice(&output.replies);
+            }
         }
+    }
+
+    async fn flush_pending_replies(&mut self) -> Result<(), TelnetError> {
+        let chunk_len = self.pending_replies.len().min(OUTBOUND_CHUNK_LEN);
+        let permits = self
+            .outbound_bytes
+            .clone()
+            .acquire_many_owned(chunk_len as u32)
+            .await
+            .map_err(|_| TelnetError::WriterClosed)?;
+        let slot = self
+            .outbound
+            .reserve()
+            .await
+            .map_err(|_| TelnetError::WriterClosed)?;
+        // No await past this point: the chunk is removed and queued atomically
+        // from the perspective of cancellation.
+        let chunk = self.pending_replies.split_to(chunk_len).freeze();
+        slot.send(Outbound::Bytes(chunk));
+        permits.forget();
+        Ok(())
     }
 }
 
@@ -541,7 +598,7 @@ impl TelnetWriter {
         if encoded.is_empty() {
             return Ok(());
         }
-        self.send_outbound(Outbound::Bytes(encoded)).await
+        self.send_outbound(encoded).await
     }
 
     pub async fn resize(&self, cols: u16, rows: u16) -> Result<(), TelnetError> {
@@ -552,45 +609,103 @@ impl TelnetWriter {
         if payload.is_empty() {
             return Ok(());
         }
-        self.send_outbound(Outbound::Bytes(payload)).await
+        self.send_outbound(payload).await
     }
 
     pub async fn send_keepalive(&self) -> Result<(), TelnetError> {
-        self.send_outbound(Outbound::Bytes(Bytes::from_static(&[IAC, NOP])))
-            .await
+        self.send_outbound(Bytes::from_static(&[IAC, NOP])).await
     }
 
+    /// Close the connection. Queued outbound bytes get a brief chance to
+    /// flush; if the peer is stalled the connection is closed anyway so a
+    /// dead session cannot pin memory indefinitely.
     pub async fn close(&self) -> Result<(), TelnetError> {
-        self.send_outbound(Outbound::Close).await
+        if self.outbound.try_send(Outbound::Close).is_ok() {
+            let mut done = self.done.clone();
+            if time::timeout(Duration::from_millis(500), done.wait_for(|value| *value))
+                .await
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        let _ = self.close.send(true);
+        Ok(())
     }
 
-    async fn send_outbound(&self, message: Outbound) -> Result<(), TelnetError> {
-        self.outbound
-            .send(message)
-            .await
-            .map_err(|_| TelnetError::WriterClosed)
+    async fn send_outbound(&self, bytes: Bytes) -> Result<(), TelnetError> {
+        if *self.close.borrow() {
+            return Err(TelnetError::WriterClosed);
+        }
+        queue_outbound(&self.outbound, &self.outbound_bytes, bytes).await
     }
+}
+
+/// Queue outbound bytes in chunks, holding a byte budget while the peer drains
+/// them. This bounds how much memory a slow peer can pin.
+async fn queue_outbound(
+    outbound: &mpsc::Sender<Outbound>,
+    budget: &Arc<Semaphore>,
+    mut bytes: Bytes,
+) -> Result<(), TelnetError> {
+    while !bytes.is_empty() {
+        let chunk_len = bytes.len().min(OUTBOUND_CHUNK_LEN);
+        let chunk = bytes.split_to(chunk_len);
+        let permits = chunk.len() as u32;
+        let permit = budget
+            .clone()
+            .acquire_many_owned(permits)
+            .await
+            .map_err(|_| TelnetError::WriterClosed)?;
+        outbound
+            .send(Outbound::Bytes(chunk))
+            .await
+            .map_err(|_| TelnetError::WriterClosed)?;
+        // The writer task releases these permits once the chunk is written.
+        permit.forget();
+    }
+    Ok(())
 }
 
 async fn writer_loop(
     mut stream: OwnedWriteHalf,
     mut receiver: mpsc::Receiver<Outbound>,
     keepalive_interval: Option<Duration>,
+    outbound_bytes: Arc<Semaphore>,
+    mut close: watch::Receiver<bool>,
+    done: watch::Sender<bool>,
 ) {
     let mut keepalive = keepalive_interval.map(|interval| {
         let mut ticker = time::interval_at(Instant::now() + interval, interval);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
         ticker
     });
+    // A second receiver lets the inner write future wait for close without
+    // borrowing the same receiver as the outer select.
+    let mut close_inner = close.clone();
 
     loop {
         tokio::select! {
+            biased;
+            _ = close.changed() => {
+                let _ = stream.shutdown().await;
+                break;
+            }
             message = receiver.recv() => {
                 match message {
                     Some(Outbound::Bytes(bytes)) => {
-                        if stream.write_all(&bytes).await.is_err() {
+                        let written = tokio::select! {
+                            biased;
+                            _ = close_inner.changed() => {
+                                let _ = stream.shutdown().await;
+                                break;
+                            }
+                            result = stream.write_all(&bytes) => result,
+                        };
+                        if written.is_err() {
                             break;
                         }
+                        outbound_bytes.add_permits(bytes.len());
                     }
                     Some(Outbound::Close) | None => {
                         let _ = stream.shutdown().await;
@@ -599,12 +714,21 @@ async fn writer_loop(
                 }
             }
             () = keepalive_tick(&mut keepalive) => {
-                if stream.write_all(&[IAC, NOP]).await.is_err() {
+                let written = tokio::select! {
+                    biased;
+                    _ = close_inner.changed() => {
+                        let _ = stream.shutdown().await;
+                        break;
+                    }
+                    result = stream.write_all(&[IAC, NOP]) => result,
+                };
+                if written.is_err() {
                     break;
                 }
             }
         }
     }
+    let _ = done.send(true);
 }
 
 async fn keepalive_tick(keepalive: &mut Option<time::Interval>) {

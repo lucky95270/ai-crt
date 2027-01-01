@@ -256,8 +256,8 @@ summary:focus-visible {
 }
 
 .session-list {
-  flex: 1;
-  min-height: 0;
+  flex: 0 0 auto;
+  max-height: 34%;
   padding: 9px;
   overflow: auto;
 }
@@ -332,6 +332,67 @@ summary:focus-visible {
   background: var(--green);
 }
 
+.saved-sessions {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 9px;
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+}
+
+.saved-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 3px 7px 7px;
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.saved-tools {
+  display: flex;
+  gap: 3px;
+}
+
+.saved-empty {
+  padding: 12px 8px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.saved-list {
+  min-height: 0;
+  overflow: auto;
+}
+
+.saved-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.saved-item {
+  flex: 1;
+  min-width: 0;
+  padding-right: 34px;
+}
+
+.saved-delete {
+  position: absolute;
+  right: 6px;
+  color: var(--faint);
+}
+
+.saved-delete:hover {
+  color: var(--red);
+}
+
 .sessions-footer {
   flex: 0 0 auto;
   padding: 12px;
@@ -375,6 +436,16 @@ summary:focus-visible {
 
 .secondary-action:hover {
   background: var(--surface-3);
+}
+
+.save-session-action {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.secondary-action:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .security-note {
@@ -835,6 +906,10 @@ summary:focus-visible {
   grid-template-columns: minmax(0, 1fr) 128px;
 }
 
+.form-grid.single-column {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .form-grid.two:has(.field:nth-child(2):not(.port-field)) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -852,15 +927,28 @@ summary:focus-visible {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   width: 100%;
-  height: 36px;
   padding: 0 10px;
   color: var(--text);
   background: #0a1114;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   font-size: 12px;
+}
+
+.field input,
+.field select {
+  height: 36px;
+}
+
+.field textarea {
+  min-height: 112px;
+  padding: 9px 10px;
+  resize: vertical;
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  line-height: 1.45;
 }
 
 .field input::placeholder {
@@ -910,6 +998,90 @@ summary:focus-visible {
   justify-content: flex-end;
   gap: 9px;
   padding-top: 2px;
+}
+
+.dialog-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.form-error {
+  margin: 0;
+  padding: 9px 11px;
+  color: #ffd9d9;
+  background: #321a1c;
+  border: 1px solid #6b2a2e;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.prompt-dialog {
+  width: min(420px, calc(100vw - 28px));
+}
+
+.primary-action.danger {
+  background: #a13a3f;
+  border-color: #c14a50;
+  color: #fff1f1;
+}
+
+.primary-action.danger:hover {
+  background: #b5454b;
+  border-color: #d05a60;
+}
+
+.known-hosts-list {
+  display: grid;
+  gap: 6px;
+  max-height: min(46vh, 340px);
+  overflow: auto;
+}
+
+.known-host-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 11px;
+  background: #0b1215;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.known-host-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.known-host-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.known-host-fingerprint {
+  overflow: hidden;
+  color: var(--faint);
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.known-host-delete {
+  flex: 0 0 auto;
+  color: var(--faint);
+}
+
+.known-host-delete:hover {
+  color: var(--red);
 }
 
 .toast {
@@ -970,7 +1142,7 @@ summary:focus-visible {
 
 @media (max-width: 860px) {
   .topbar {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
     gap: 8px;
     padding: 0 8px;
   }
@@ -981,6 +1153,10 @@ summary:focus-visible {
 
   .brand-name {
     font-size: 14px;
+  }
+
+  .brand {
+    gap: 8px;
   }
 
   .topbar-center {
@@ -1046,9 +1222,8 @@ summary:focus-visible {
     height: 30px;
   }
 
-  .connection-chip {
-    font-size: 9px;
-    padding: 3px 7px;
+  .topbar-center {
+    display: none;
   }
 
   .statusbar {

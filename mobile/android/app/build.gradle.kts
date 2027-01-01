@@ -1,5 +1,8 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
 }
 
 fun String.asJavaStringLiteral(): String = replace("\\", "\\\\")
@@ -11,6 +14,18 @@ val gatewayUrl = providers.gradleProperty("aiCrtGatewayUrl")
     .orElse(providers.environmentVariable("AI_CRT_GATEWAY"))
     .orElse("https://localhost:8787")
     .get()
+val appVersionName = providers.gradleProperty("aiCrtVersionName")
+    .orElse("0.1.0")
+    .get()
+    .trim()
+val appVersionCode = providers.gradleProperty("aiCrtVersionCode")
+    .orElse("1")
+    .get()
+    .trim()
+    .toIntOrNull()
+    ?: error("aiCrtVersionCode must be an integer")
+require(appVersionName.isNotEmpty()) { "aiCrtVersionName must not be empty" }
+require(appVersionCode > 0) { "aiCrtVersionCode must be positive" }
 val releaseKeystore = providers.environmentVariable("AI_CRT_ANDROID_KEYSTORE")
     .orNull
     ?.takeIf { it.isNotBlank() }
@@ -18,7 +33,7 @@ val releaseStorePassword = providers.environmentVariable("AI_CRT_ANDROID_STORE_P
 val releaseKeyAlias = providers.environmentVariable("AI_CRT_ANDROID_KEY_ALIAS").orNull
 val releaseKeyPassword = providers.environmentVariable("AI_CRT_ANDROID_KEY_PASSWORD").orNull
 
-require(runCatching { java.net.URI(gatewayUrl) }.getOrNull()?.let { uri ->
+require(runCatching { URI(gatewayUrl) }.getOrNull()?.let { uri ->
     uri.scheme.equals("https", ignoreCase = true) &&
         !uri.host.isNullOrBlank() &&
         uri.rawUserInfo == null
@@ -45,8 +60,8 @@ android {
         applicationId = "io.aicrt.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         buildConfigField("String", "AI_CRT_GATEWAY", "\"${gatewayUrl.asJavaStringLiteral()}\"")
     }
 

@@ -145,15 +145,22 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           gateway="${AI_CRT_GATEWAY:-https://localhost:8787}"
+          version="${GITHUB_REF_NAME#v}"
+          if [ "$version" = "$GITHUB_REF_NAME" ]; then version="0.0.0-dev"; fi
+          version_code=1
+          if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            version_code=$((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]}))
+          fi
+          gradle_args=(-p mobile/android -PaiCrtGatewayUrl="$gateway" -PaiCrtVersionName="$version" -PaiCrtVersionCode="$version_code")
           if [ -n "${AI_CRT_ANDROID_KEYSTORE:-}" ]; then
-            gradle -p mobile/android -PaiCrtGatewayUrl="$gateway" assembleRelease bundleRelease
+            gradle "${gradle_args[@]}" assembleRelease bundleRelease
             cp mobile/android/app/build/outputs/apk/release/*.apk dist/
             cp mobile/android/app/build/outputs/bundle/release/*.aab dist/
           else
-            gradle -p mobile/android -PaiCrtGatewayUrl="$gateway" assembleDebug
+            gradle "${gradle_args[@]}" assembleDebug
             cp mobile/android/app/build/outputs/apk/debug/*.apk dist/ai-crt_android_debug.apk
           fi
-          sha256sum dist/* > dist/SHA256SUMS-android
+          (cd dist && sha256sum -- * > SHA256SUMS-android)
       - uses: actions/upload-artifact@v4
         with:
           name: android
@@ -254,11 +261,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          find dist -mindepth 1 -maxdepth 1 -type d ! -name release -exec sh -c '
-            for dir; do cp -a "$dir"/. dist/; done
-          ' sh {} +
-          find dist -mindepth 2 -type f -delete
-          find dist -mindepth 2 -type d -empty -delete
+          merged="$(mktemp -d)"
+          for dir in dist/*/; do
+            [ -d "$dir" ] || continue
+            cp -a "$dir". "$merged/"
+          done
+          # Keep only top-level files: nested directories (web assets, native
+          # staging trees) are already packaged inside the release archives.
+          find "$merged" -mindepth 1 -type d -prune -exec rm -rf {} +
+          rm -rf dist
+          mkdir -p dist
+          find "$merged" -mindepth 1 -maxdepth 1 -type f -exec mv {} dist/ \;
+          rm -rf "$merged"
           cd dist
           sha256sum -- * > SHA256SUMS
       - uses: actions/upload-artifact@v4

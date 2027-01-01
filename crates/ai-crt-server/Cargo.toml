@@ -8,6 +8,8 @@ rust-version.workspace = true
 [dependencies]
 ai-crt-protocol = { path = "../ai-crt-protocol" }
 ai-crt-ssh = { path = "../ai-crt-ssh" }
+ai-crt-store = { path = "../ai-crt-store" }
+ai-crt-telnet = { path = "../ai-crt-telnet" }
 anyhow = { workspace = true }
 axum = { workspace = true }
 bytes = { workspace = true }

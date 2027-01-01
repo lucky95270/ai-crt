@@ -1,6 +1,9 @@
 export const PROTOCOL_VERSION = 1;
 export const HEADER_LEN = 16;
 
+export type ConnectionProtocol = "ssh" | "telnet" | "demo";
+export type SshAuthMethod = "password" | "public_key";
+
 export enum FrameKind {
   Hello = 1,
   HelloAck = 2,
@@ -22,10 +25,14 @@ export enum FrameKind {
 
 export interface ConnectRequest {
   auth_token?: string;
+  protocol?: ConnectionProtocol;
   host: string;
   port: number;
   username: string;
   password?: string;
+  auth_method?: SshAuthMethod;
+  private_key?: string;
+  passphrase?: string;
   cols: number;
   rows: number;
   terminal: string;
@@ -40,6 +47,7 @@ export interface ConnectResult {
   host_fingerprint?: string;
   demo?: boolean;
   sftp_available?: boolean;
+  protocol?: ConnectionProtocol;
 }
 
 export interface FileEntry {

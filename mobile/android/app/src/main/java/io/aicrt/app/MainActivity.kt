@@ -8,16 +8,23 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.ClientCertRequest
+import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
+import java.io.File
+import java.io.FileOutputStream
+import java.io.OutputStream
 
 class MainActivity : Activity() {
     private data class TrustedOrigin(
@@ -26,6 +33,7 @@ class MainActivity : Activity() {
     )
 
     private lateinit var webView: WebView
+    private lateinit var downloadBridge: AndroidDownloadBridge
     private var trustedOrigin: TrustedOrigin? = null
     private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
 
@@ -47,6 +55,8 @@ class MainActivity : Activity() {
             )
         }
         setContentView(webView)
+        downloadBridge = AndroidDownloadBridge(this)
+        webView.addJavascriptInterface(downloadBridge, "AndroidCrtDownloads")
 
         if (parsedGateway == null) {
             webView.loadData(
@@ -77,7 +87,6 @@ class MainActivity : Activity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = false
             allowFileAccess = false
             allowContentAccess = false
             setSupportMultipleWindows(false)
@@ -180,6 +189,9 @@ class MainActivity : Activity() {
         pendingFileChooser?.onReceiveValue(null)
         pendingFileChooser = null
         if (::webView.isInitialized) {
+            if (::downloadBridge.isInitialized) {
+                downloadBridge.close()
+            }
             webView.stopLoading()
             webView.removeAllViews()
             webView.destroy()
@@ -228,5 +240,127 @@ class MainActivity : Activity() {
 
     private companion object {
         const val FILE_CHOOSER_REQUEST = 4101
+    }
+}
+
+class AndroidDownloadBridge(
+    private val activity: MainActivity,
+) {
+    private val lock = Any()
+    private var output: OutputStream? = null
+    private var target: File? = null
+    private var bytesWritten = 0L
+
+    @JavascriptInterface
+    fun beginDownload(rawName: String): Boolean = synchronized(lock) {
+        cleanupLocked(deleteTarget = true)
+        val root = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(activity.filesDir, "downloads")
+        if (!root.exists() && !root.mkdirs()) {
+            return@synchronized false
+        }
+        val name = safeName(rawName)
+        val destination = uniqueFile(root, name)
+        return@synchronized try {
+            target = destination
+            output = FileOutputStream(destination, false)
+            bytesWritten = 0
+            true
+        } catch (_: Exception) {
+            cleanupLocked(deleteTarget = true)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun appendChunk(base64: String): Boolean = synchronized(lock) {
+        val stream = output ?: return@synchronized false
+        return@synchronized try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            if (bytesWritten + bytes.size > MAX_DOWNLOAD_BYTES) {
+                cleanupLocked(deleteTarget = true)
+                false
+            } else {
+                stream.write(bytes)
+                bytesWritten += bytes.size
+                true
+            }
+        } catch (_: Exception) {
+            cleanupLocked(deleteTarget = true)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun finishDownload(): String = synchronized(lock) {
+        val completed = target
+        return@synchronized try {
+            output?.flush()
+            output?.close()
+            output = null
+            target = null
+            val path = completed?.absolutePath.orEmpty()
+            if (path.isNotEmpty()) {
+                activity.runOnUiThread {
+                    Toast.makeText(activity, "Saved to $path", Toast.LENGTH_LONG).show()
+                }
+            }
+            path
+        } catch (_: Exception) {
+            cleanupLocked(deleteTarget = true)
+            ""
+        }
+    }
+
+    @JavascriptInterface
+    fun abortDownload() {
+        synchronized(lock) {
+            cleanupLocked(deleteTarget = true)
+        }
+    }
+
+    fun close() {
+        synchronized(lock) {
+            cleanupLocked(deleteTarget = true)
+        }
+    }
+
+    private fun cleanupLocked(deleteTarget: Boolean) {
+        runCatching { output?.close() }
+        output = null
+        if (deleteTarget) {
+            runCatching { target?.delete() }
+        }
+        target = null
+        bytesWritten = 0
+    }
+
+    private fun safeName(rawName: String): String {
+        val leaf = rawName
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .trim()
+            .take(200)
+        return if (leaf.isEmpty() || leaf == "." || leaf == "..") "download.bin" else leaf
+    }
+
+    private fun uniqueFile(root: File, name: String): File {
+        var candidate = File(root, name)
+        if (!candidate.exists()) {
+            return candidate
+        }
+        val dot = name.lastIndexOf('.')
+        val stem = if (dot > 0) name.substring(0, dot) else name
+        val extension = if (dot > 0) name.substring(dot) else ""
+        var suffix = 1
+        while (candidate.exists()) {
+            candidate = File(root, "$stem-$suffix$extension")
+            suffix += 1
+        }
+        return candidate
+    }
+
+    private companion object {
+        const val MAX_DOWNLOAD_BYTES = 64L * 1024L * 1024L
     }
 }

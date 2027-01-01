@@ -18,14 +18,23 @@ SecureCRT/SecureFX feature-parity claim:
 - Rust VT/ANSI terminal state machine with cursor controls, SGR color,
   alternate screen, scrollback, Unicode width, and resize handling.
 - Versioned 16-byte binary WebSocket protocol with bounded payloads.
-- SSH2 password authentication, host-key fingerprint enforcement, PTY/shell
-  channel, resize, keepalive, and streamed input/output using `russh`.
+- SSH2 password and OpenSSH/PKCS#8 public-key authentication, host-key
+  fingerprint enforcement, persistent known-host verification after first use,
+  PTY/shell channel, resize, keepalive, and streamed input/output using
+  `russh`.
 - SFTP directory browsing, metadata, temporary-file upload with rename, and
   bounded 64 MiB direct browser download/upload over the same SSH connection.
+- Basic RFC 854 Telnet with echo/SGA/NAWS/terminal-type negotiation, bounded
+  subnegotiation parsing, and the same browser terminal pipeline.
 - Axum gateway with health/info APIs, authenticated WebSocket sessions, public
-  bind protection, origin checks, and a local demo shell.
+  bind protection, origin checks, atomic session-profile persistence with
+  import/export, and a local demo shell.
 - Responsive Vue 3 + xterm.js browser terminal with strict or trust-on-first-use
-  host-key policies and no credential persistence.
+  host-key policies, saved session profiles with import/export, pinned host-key
+  management, and no credential persistence.
+- CLI subcommands for saved-session and known-host management plus
+  non-interactive SFTP transfers (`ls`, `stat`, `mkdir`, `rm`, `mv`, `get`,
+  `put`) with persistent host-key verification and optional JSON output.
 - Installable PWA shell plus thin Android and iOS HTTPS WebView clients. The
   Android shell has no native libraries and therefore runs across ARM and x86
   Android ABIs.
@@ -76,6 +85,53 @@ npm run dev
 
 Open `http://127.0.0.1:5173`; Vite proxies `/api` to the Rust gateway.
 
+### Command-line tools
+
+The same binary manages local state and performs non-interactive SFTP
+transfers. Saved profiles never contain passwords, private keys, or
+passphrases:
+
+```bash
+ai-crt profiles --store data/profiles.json list
+ai-crt profiles --store data/profiles.json export > sessions.json
+ai-crt profiles --store data/profiles.json import sessions.json --replace
+
+ai-crt known-hosts --store data/known_hosts.json list
+ai-crt known-hosts --store data/known_hosts.json forget example.com --port 2222
+
+# The first connection must pin the host key with --accept-new or
+# --fingerprint SHA256:...; later commands reuse the stored pin.
+AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops --accept-new ls /srv
+AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops put ./app.tar.gz /srv/app.tar.gz
+AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/report.csv ./report.csv
+```
+
+Use `--identity <private-key-file>` (with `AI_CRT_SSH_KEY_PASSPHRASE` when the
+key is encrypted) for public-key authentication, and `--json` before the
+subcommand for machine-readable output. Uploads write a temporary sibling file
+and rename it into place; downloads write a temporary local file and rename it
+after the size matches.
+
+### Local release automation
+
+On Windows with the two configured WSL distributions, the local pipeline runs
+Web/Rust quality gates, builds Windows x64 and Linux x86_64/aarch64 packages,
+builds and exports the Linux amd64 Docker image, packages Helm, runs the
+WebSocket/Telnet/browser smoke suite, and writes `release-manifest.json` plus
+`SHA256SUMS`. When JDK 17, Gradle 8.9, and Android SDK 35 are detected, it also
+builds the ABI-independent Android debug APK:
+
+```powershell
+.\tools\build-local.ps1 -Version 0.1.0-local
+```
+
+Available switches are `-SkipQuality`, `-SkipWindows`, `-SkipWsl`,
+`-SkipDocker`, `-SkipAndroid`, and `-SkipSmoke`; use
+`-AndroidGatewayUrl https://gateway.example.com` for a non-local Android
+endpoint. The script replaces `dist\local` on each run and keeps local objects,
+logs, browser profiles, and scratch data under the ignored `target`/`data`
+directories.
+
 ## Public deployments
 
 The gateway refuses to bind a non-loopback address unless
@@ -102,7 +158,9 @@ helm upgrade --install ai-crt deploy/helm/ai-crt \
 apps/ai-crt/               production binary and CLI
 crates/ai-crt-terminal/    VT/ANSI screen state machine
 crates/ai-crt-protocol/    versioned wire types
+crates/ai-crt-store/       atomic profiles and persistent known-host store
 crates/ai-crt-ssh/         SSH2 terminal transport
+crates/ai-crt-telnet/      RFC 854 Telnet transport and option negotiation
 crates/ai-crt-server/      Axum HTTP/WebSocket gateway and demo shell
 web/                       Vue 3 + xterm.js client
 mobile/android/            ABI-independent native WebView shell

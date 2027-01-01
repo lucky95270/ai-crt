@@ -124,7 +124,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./target/debug/ai-crt serve --bind 127.0.0.1:8787 --web-root web/dist > server.log 2>&1 &
+          cat > target/ci-known-hosts.json <<'EOF'
+          {"schema":1,"hosts":[{"host":"known-host.invalid","port":2222,"fingerprint":"storedfingerprint","recorded_unix":0}]}
+          EOF
+          ./target/debug/ai-crt serve \
+            --bind 127.0.0.1:8787 \
+            --web-root web/dist \
+            --profile-store target/ci-profiles.json \
+            --known-hosts target/ci-known-hosts.json > server.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 30); do
@@ -135,3 +142,6 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8787/ | grep -q '<title>AI CRT</title>'
           node tools/ws-smoke.mjs
+          node tools/telnet-ws-smoke.mjs
+          node tools/hostkey-smoke.mjs
+          node tools/ui-smoke.mjs http://127.0.0.1:8787/

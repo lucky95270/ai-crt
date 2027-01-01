@@ -66,11 +66,18 @@ version = "0.1.0"
 dependencies = [
  "ai-crt-protocol",
  "ai-crt-server",
+ "ai-crt-ssh",
+ "ai-crt-store",
  "anyhow",
  "clap",
+ "rand 0.10.5",
+ "russh",
+ "russh-sftp",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -89,6 +96,8 @@ version = "0.1.0"
 dependencies = [
  "ai-crt-protocol",
  "ai-crt-ssh",
+ "ai-crt-store",
+ "ai-crt-telnet",
  "anyhow",
  "axum",
  "bytes",
@@ -114,6 +123,17 @@ dependencies = [
  "russh-sftp",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "ai-crt-store"
+version = "0.1.0"
+dependencies = [
+ "ai-crt-protocol",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -2579,6 +2599,7 @@ checksum = "d565c3f46bc4b62bdbff868a5e8625e36af4ec6e6f1d95e4a0a224166335fdb7"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
+ "serde_core",
  "wasm-bindgen",
 ]
 

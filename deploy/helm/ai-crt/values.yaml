@@ -72,3 +72,11 @@ networkPolicy:
 
 env:
   RUST_LOG: ai_crt_server=info
+
+persistence:
+  enabled: false
+  existingClaim: ""
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi

@@ -4,6 +4,7 @@ members = [
     "apps/ai-crt",
     "crates/ai-crt-protocol",
     "crates/ai-crt-server",
+    "crates/ai-crt-store",
     "crates/ai-crt-ssh",
     "crates/ai-crt-telnet",
     "crates/ai-crt-terminal",
@@ -31,7 +32,7 @@ tower-http = { version = "0.6", features = ["fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 unicode-width = "0.2"
-uuid = { version = "1.20", features = ["v4"] }
+uuid = { version = "1.20", features = ["v4", "serde"] }
 vte = "0.15"
 
 [profile.release]

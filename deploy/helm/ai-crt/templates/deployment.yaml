@@ -13,6 +13,8 @@ spec:
     metadata:
       labels:
         {{- include "ai-crt.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/auth-secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "ai-crt.serviceAccountName" . }}
       {{- with .Values.imagePullSecrets }}
@@ -45,6 +47,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "ai-crt.authSecretName" . }}
                   key: {{ .Values.auth.existingSecretKey }}
+            - name: AI_CRT_PROFILE_STORE
+              value: /data/profiles.json
+            - name: AI_CRT_KNOWN_HOSTS
+              value: /data/known_hosts.json
+          volumeMounts:
+            - name: data
+              mountPath: /data
           livenessProbe:
             httpGet:
               path: /api/v1/health
@@ -69,6 +78,14 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" (include "ai-crt.fullname" .)) .Values.persistence.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

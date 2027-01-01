@@ -161,10 +161,29 @@ pub enum HostKeyPolicy {
     TrustOnFirstUse,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionProtocol {
+    #[default]
+    Ssh,
+    Telnet,
+    Demo,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SshAuthMethod {
+    #[default]
+    Password,
+    PublicKey,
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConnectRequest {
     #[serde(default)]
     pub auth_token: Option<String>,
+    #[serde(default)]
+    pub protocol: ConnectionProtocol,
     #[serde(default = "default_host")]
     pub host: String,
     #[serde(default = "default_port")]
@@ -173,6 +192,12 @@ pub struct ConnectRequest {
     pub username: String,
     #[serde(default)]
     pub password: Option<String>,
+    #[serde(default)]
+    pub auth_method: SshAuthMethod,
+    #[serde(default)]
+    pub private_key: Option<String>,
+    #[serde(default)]
+    pub passphrase: Option<String>,
     #[serde(default = "default_cols")]
     pub cols: u32,
     #[serde(default = "default_rows")]
@@ -193,10 +218,20 @@ impl std::fmt::Debug for ConnectRequest {
                 "auth_token",
                 &self.auth_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("protocol", &self.protocol)
             .field("host", &self.host)
             .field("port", &self.port)
             .field("username", &self.username)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("auth_method", &self.auth_method)
+            .field(
+                "private_key",
+                &self.private_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field(
+                "passphrase",
+                &self.passphrase.as_ref().map(|_| "<redacted>"),
+            )
             .field("cols", &self.cols)
             .field("rows", &self.rows)
             .field("terminal", &self.terminal)
@@ -241,6 +276,8 @@ pub struct ConnectResult {
     pub demo: bool,
     #[serde(default)]
     pub sftp_available: bool,
+    #[serde(default)]
+    pub protocol: ConnectionProtocol,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -415,10 +452,14 @@ mod tests {
     fn control_round_trip() {
         let request = ConnectRequest {
             auth_token: Some("gateway-secret-token".to_owned()),
+            protocol: ConnectionProtocol::Ssh,
             host: "example.com".to_owned(),
             port: 2222,
             username: "alice".to_owned(),
             password: Some("super-secret-value".to_owned()),
+            auth_method: SshAuthMethod::Password,
+            private_key: Some("-----BEGIN PRIVATE KEY-----secret".to_owned()),
+            passphrase: Some("key-passphrase-secret".to_owned()),
             cols: 100,
             rows: 30,
             terminal: "xterm-256color".to_owned(),
@@ -431,6 +472,8 @@ mod tests {
         let debug = format!("{request:?}");
         assert!(!debug.contains("gateway-secret-token"));
         assert!(!debug.contains("super-secret-value"));
+        assert!(!debug.contains("PRIVATE KEY"));
+        assert!(!debug.contains("key-passphrase-secret"));
     }
 
     #[test]

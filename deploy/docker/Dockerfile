@@ -19,11 +19,13 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin ai-crt \
-    && install -d -o 10001 -g 10001 /app/web
+    && install -d -o 10001 -g 10001 /app/web /data
 COPY --from=rust-builder /src/target/release/ai-crt /usr/local/bin/ai-crt
 COPY --from=web-builder --chown=10001:10001 /src/web/dist/ /app/web/
 
 ENV AI_CRT_WEB_ROOT=/app/web \
+    AI_CRT_PROFILE_STORE=/data/profiles.json \
+    AI_CRT_KNOWN_HOSTS=/data/known_hosts.json \
     RUST_LOG=ai_crt_server=info
 USER 10001:10001
 EXPOSE 8787

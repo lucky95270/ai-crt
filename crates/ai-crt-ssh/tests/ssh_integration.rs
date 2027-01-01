@@ -3,9 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ai_crt_protocol::HostKeyPolicy;
-use ai_crt_ssh::{SshConnection, SshError, SshTarget, TerminalEvent};
+use ai_crt_ssh::{SshConnection, SshError, SshPrivateKey, SshTarget, TerminalEvent};
 use russh::keys::{Algorithm, PrivateKey};
-use russh::server::{Auth, Msg, Server as _, Session};
+use russh::server::{Auth, Msg, Server as _, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
@@ -28,6 +28,18 @@ impl russh::server::Handler for EchoSession {
 
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         Ok(if user == "tester" && password == "correct-password" {
+            Auth::Accept
+        } else {
+            Auth::reject()
+        })
+    }
+
+    async fn auth_publickey(
+        &mut self,
+        user: &str,
+        _key: VerifiedPublicKey<'_>,
+    ) -> Result<Auth, Self::Error> {
+        Ok(if user == "tester" {
             Auth::Accept
         } else {
             Auth::reject()
@@ -98,6 +110,7 @@ fn target(port: u16, password: &str) -> SshTarget {
         port,
         username: "tester".to_owned(),
         password: password.to_owned(),
+        private_key: None,
         terminal: "xterm-256color".to_owned(),
         cols: 100,
         rows: 30,
@@ -208,6 +221,49 @@ async fn rejects_wrong_password_and_host_key_mismatch() {
                 .expect("wrong host key must fail");
             assert!(matches!(mismatch, SshError::HostKeyMismatch { .. }));
 
+            handle.shutdown("test complete".into());
+        };
+        let (server_result, ()) = tokio::join!(server, test);
+        server_result
+    })
+    .await
+    .expect("server shutdown timed out");
+    server_result.expect("server returned an error");
+}
+
+#[tokio::test]
+async fn authenticates_with_an_openssh_private_key() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    let mut config = russh::server::Config::default();
+    config.auth_rejection_time = Duration::ZERO;
+    config.auth_rejection_time_initial = Some(Duration::ZERO);
+    config.keys =
+        vec![PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).expect("generate host key")];
+    let client_key =
+        PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).expect("generate client key");
+    let pem = client_key
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .expect("encode client key")
+        .to_string();
+
+    let mut server = EchoServer;
+    let server = server.run_on_socket(Arc::new(config), &listener);
+    let handle = server.handle();
+    let server_result = timeout(Duration::from_secs(15), async {
+        let test = async {
+            let mut target = target(port, "");
+            target.private_key = Some(SshPrivateKey {
+                pem,
+                passphrase: None,
+            });
+            let connection = SshConnection::connect(target)
+                .await
+                .expect("public-key authentication should succeed");
+            assert!(connection.host_fingerprint.starts_with("SHA256:"));
+            let mut reader = connection.reader;
+            reader.disconnect().await.expect("disconnect");
             handle.shutdown("test complete".into());
         };
         let (server_result, ()) = tokio::join!(server, test);

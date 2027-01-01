@@ -1,9 +1,14 @@
+mod known_hosts;
+mod profiles;
+mod sftp;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -24,6 +29,18 @@ enum Command {
         bind: SocketAddr,
         #[arg(long, env = "AI_CRT_WEB_ROOT", default_value = "web/dist")]
         web_root: PathBuf,
+        #[arg(
+            long,
+            env = "AI_CRT_PROFILE_STORE",
+            default_value = "data/profiles.json"
+        )]
+        profile_store: PathBuf,
+        #[arg(
+            long,
+            env = "AI_CRT_KNOWN_HOSTS",
+            default_value = "data/known_hosts.json"
+        )]
+        known_hosts: PathBuf,
         #[arg(long, env = "AI_CRT_AUTH_TOKEN", hide_env_values = true)]
         auth_token: Option<String>,
         #[arg(long)]
@@ -35,6 +52,125 @@ enum Command {
     Version,
     /// Validate a protocol frame from stdin hex and print its metadata.
     InspectFrame { hex: String },
+    /// Manage saved session profiles stored on this machine.
+    Profiles {
+        #[arg(
+            long,
+            env = "AI_CRT_PROFILE_STORE",
+            default_value = "data/profiles.json",
+            global = true
+        )]
+        store: PathBuf,
+        #[command(subcommand)]
+        action: ProfilesAction,
+    },
+    /// Manage pinned SSH host keys stored on this machine.
+    KnownHosts {
+        #[arg(
+            long,
+            env = "AI_CRT_KNOWN_HOSTS",
+            default_value = "data/known_hosts.json",
+            global = true
+        )]
+        store: PathBuf,
+        #[command(subcommand)]
+        action: KnownHostsAction,
+    },
+    /// Run non-interactive SFTP file operations over SSH.
+    Sftp {
+        #[command(flatten)]
+        options: SftpArgs,
+        #[command(subcommand)]
+        action: SftpActionArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProfilesAction {
+    /// List saved sessions.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print all saved sessions as an open JSON document.
+    Export,
+    /// Import sessions from a JSON document ("-" reads stdin).
+    Import {
+        file: PathBuf,
+        #[arg(long)]
+        replace: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Delete a saved session by id.
+    Remove {
+        id: Uuid,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum KnownHostsAction {
+    /// List pinned host keys.
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Forget a pinned host key.
+    Forget {
+        host: String,
+        #[arg(long, default_value_t = 22)]
+        port: u16,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+struct SftpArgs {
+    #[arg(long)]
+    host: String,
+    #[arg(long, default_value_t = 22)]
+    port: u16,
+    #[arg(long)]
+    user: String,
+    #[arg(long, env = "AI_CRT_SSH_PASSWORD", hide_env_values = true)]
+    password: Option<String>,
+    #[arg(long)]
+    identity: Option<PathBuf>,
+    #[arg(long, env = "AI_CRT_SSH_KEY_PASSPHRASE", hide_env_values = true)]
+    passphrase: Option<String>,
+    #[arg(long)]
+    fingerprint: Option<String>,
+    #[arg(long)]
+    accept_new: bool,
+    #[arg(
+        long,
+        env = "AI_CRT_KNOWN_HOSTS",
+        default_value = "data/known_hosts.json"
+    )]
+    known_hosts: PathBuf,
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum SftpActionArgs {
+    /// List a remote directory.
+    Ls { path: String },
+    /// Show metadata for a remote path.
+    Stat { path: String },
+    /// Create a remote directory.
+    Mkdir { path: String },
+    /// Remove a remote file or empty directory.
+    Rm { path: String },
+    /// Rename or move a remote path.
+    Mv { from: String, to: String },
+    /// Download a remote file to a local path.
+    Get { remote: String, local: PathBuf },
+    /// Upload a local file to a remote path.
+    Put { local: PathBuf, remote: String },
 }
 
 #[tokio::main]
@@ -51,6 +187,8 @@ async fn main() -> anyhow::Result<()> {
         Command::Serve {
             bind,
             web_root,
+            profile_store,
+            known_hosts,
             auth_token,
             allow_insecure_public,
             mut allowed_origin,
@@ -67,6 +205,8 @@ async fn main() -> anyhow::Result<()> {
                 allow_insecure_public,
                 web_root,
                 allowed_origins: allowed_origin,
+                profile_store_path: profile_store,
+                known_hosts_path: known_hosts,
             })
             .await
         }
@@ -92,6 +232,46 @@ async fn main() -> anyhow::Result<()> {
                 frame.payload.len()
             );
             Ok(())
+        }
+        Command::Profiles { store, action } => match action {
+            ProfilesAction::List { json } => profiles::list(&store, json),
+            ProfilesAction::Export => profiles::export(&store),
+            ProfilesAction::Import {
+                file,
+                replace,
+                json,
+            } => profiles::import(&store, &file, replace, json),
+            ProfilesAction::Remove { id, json } => profiles::remove(&store, id, json),
+        },
+        Command::KnownHosts { store, action } => match action {
+            KnownHostsAction::List { json } => known_hosts::list(&store, json),
+            KnownHostsAction::Forget { host, port, json } => {
+                known_hosts::forget(&store, &host, port, json)
+            }
+        },
+        Command::Sftp { options, action } => {
+            let options = sftp::SftpOptions {
+                host: options.host,
+                port: options.port,
+                user: options.user,
+                password: options.password,
+                identity: options.identity,
+                passphrase: options.passphrase,
+                fingerprint: options.fingerprint,
+                accept_new: options.accept_new,
+                known_hosts: options.known_hosts,
+                json: options.json,
+            };
+            let action = match action {
+                SftpActionArgs::Ls { path } => sftp::SftpAction::Ls { path },
+                SftpActionArgs::Stat { path } => sftp::SftpAction::Stat { path },
+                SftpActionArgs::Mkdir { path } => sftp::SftpAction::Mkdir { path },
+                SftpActionArgs::Rm { path } => sftp::SftpAction::Rm { path },
+                SftpActionArgs::Mv { from, to } => sftp::SftpAction::Mv { from, to },
+                SftpActionArgs::Get { remote, local } => sftp::SftpAction::Get { remote, local },
+                SftpActionArgs::Put { local, remote } => sftp::SftpAction::Put { local, remote },
+            };
+            sftp::run(options, action).await
         }
     }
 }
@@ -121,5 +301,62 @@ mod tests {
     #[test]
     fn decodes_hex_with_whitespace() {
         assert_eq!(decode_hex("01 0a ff").unwrap(), vec![1, 10, 255]);
+    }
+
+    #[test]
+    fn cli_parses_profiles_and_sftp_commands() {
+        let cli = Cli::try_parse_from([
+            "ai-crt",
+            "profiles",
+            "--store",
+            "custom.json",
+            "list",
+            "--json",
+        ])
+        .expect("parse profiles list");
+        assert!(matches!(
+            cli.command,
+            Command::Profiles {
+                action: ProfilesAction::List { json: true },
+                ..
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "ai-crt",
+            "known-hosts",
+            "forget",
+            "example.com",
+            "--port",
+            "2222",
+        ])
+        .expect("parse known-hosts forget");
+        assert!(matches!(
+            cli.command,
+            Command::KnownHosts {
+                action: KnownHostsAction::Forget { port: 2222, .. },
+                ..
+            }
+        ));
+
+        let cli = Cli::try_parse_from([
+            "ai-crt",
+            "sftp",
+            "--host",
+            "example.com",
+            "--user",
+            "ops",
+            "get",
+            "/etc/hosts",
+            "hosts.txt",
+        ])
+        .expect("parse sftp get");
+        assert!(matches!(
+            cli.command,
+            Command::Sftp {
+                action: SftpActionArgs::Get { .. },
+                ..
+            }
+        ));
     }
 }
