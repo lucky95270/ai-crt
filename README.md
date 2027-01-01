@@ -168,6 +168,10 @@ AI_CRT_SSH_PASSWORD=... ai-crt sftp --host example.com --user ops get /srv/repor
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops put ./report.csv /srv/report.csv
 AI_CRT_SSH_PASSWORD=... ai-crt scp --host example.com --user ops get /srv/report.csv ./report.csv
 
+# Local shell in a pseudo terminal (ConPTY on Windows, PTY on Unix).
+ai-crt shell                                  # interactive login shell
+ai-crt shell --command "uname -a" --cols 120 --rows 36
+
 # Plain FTP (passive EPSV/PASV): ls, stat, get, put, mkdir, rm, mv.
 AI_CRT_FTP_PASSWORD=... ai-crt ftp --host ftp.example.com --user ops ls /reports
 AI_CRT_FTP_PASSWORD=... ai-crt ftp --host ftp.example.com --user ops put ./report.csv /reports/report.csv

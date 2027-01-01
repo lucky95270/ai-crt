@@ -8,6 +8,7 @@ mod rdp;
 mod remote;
 mod scp;
 mod sftp;
+mod shell;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -144,6 +145,16 @@ enum Command {
         /// Stop forwarding after this many seconds (default: run until Ctrl+C).
         #[arg(long)]
         exit_after: Option<u64>,
+    },
+    /// Run a local command or interactive shell in a pseudo terminal.
+    Shell {
+        /// Command to run (default: the user's login shell / cmd.exe).
+        #[arg(long)]
+        command: Option<String>,
+        #[arg(long, default_value_t = 120)]
+        cols: u16,
+        #[arg(long, default_value_t = 36)]
+        rows: u16,
     },
     /// Plain FTP file operations (passive mode, EPSV/PASV) for SecureFX-style transfers.
     Ftp {
@@ -499,6 +510,17 @@ async fn main() -> anyhow::Result<()> {
                 ScpActionArgs::Put { local, remote } => scp::ScpAction::Put { local, remote },
             };
             scp::run(options, action).await
+        }
+        Command::Shell {
+            command,
+            cols,
+            rows,
+        } => {
+            let code = shell::run(command, cols, rows)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
         }
         Command::Ftp {
             host,
